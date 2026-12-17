@@ -43,5 +43,15 @@ Findings in the body use the inline comments' form: label, title and location, f
 evidence and fix. Rows, harm, intent checks, the summary, rejected findings and the lanes table stay
 in the local `report.md`, which the user reads before deciding to post.
 
+## Updating a review already posted
+
+To replace an earlier pr-panel review instead of posting a second one, with the user's go-ahead:
+dry-run `node <skill>/scripts/post.mjs <run_dir> --edit <review-id>`, show the user what changes,
+then rerun it with `--send`. It applies the same checks as posting. It edits only a pr-panel review
+posted on the same commit, and matches each inline comment to its finding by marker, file and line.
+It refuses when the inline findings no longer match the posted comments, because GitHub can't add
+comments to a submitted review; in that case post a new review instead. If it stops partway, rerun
+the same command to finish. The review ID is in the URL of the posted review (`#pullrequestreview-<id>`).
+
 If `gh` isn't signed in, or the post fails, say so and leave the report file as the result. Don't
 retry with a changed payload unless you know why it failed.

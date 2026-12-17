@@ -5,6 +5,11 @@
 // pre-existing findings and strengths.
 //
 //   node post.mjs <run_dir> [--send]
+//   node post.mjs <run_dir> --edit <review-id> [--send]
+//
+// --edit replaces the body of an earlier pr-panel review on the same commit and edits its inline
+// comments in place, matched by their <!-- pr-panel: <id> --> markers. It refuses when the inline
+// findings differ from the posted ones, since GitHub can't add comments to a submitted review.
 //
 // Reads <run_dir>/target.json, <run_dir>/findings.checked.json and <run_dir>/report.md, and takes
 // the diff from the repository at target.root. Writes <run_dir>/review-payload.json. Without --send it posts nothing and prints
@@ -17,8 +22,10 @@ import { execFileSync } from 'node:child_process';
 
 const runDir = process.argv[2];
 const send = process.argv.includes('--send');
-if (!runDir) {
-  console.error('usage: post.mjs <run_dir> [--send]');
+const editAt = process.argv.indexOf('--edit');
+const editId = editAt >= 0 ? process.argv[editAt + 1] : null;
+if (!runDir || (editAt >= 0 && !/^\d+$/.test(editId ?? ''))) {
+  console.error('usage: post.mjs <run_dir> [--send] | post.mjs <run_dir> --edit <review-id> [--send]');
   process.exit(2);
 }
 const checked = JSON.parse(execFileSync(process.execPath, [join(import.meta.dirname, 'findings.mjs'), runDir, '--verify'], {
@@ -200,15 +207,43 @@ writeFileSync(payloadPath, serialized);
 
 console.log(`${comments.length} inline comment(s), ${bodyOnly.length} must-fix or should-fix finding(s) in the body only, on ${target.repo}#${target.pr}`);
 for (const c of comments) console.log(`  ${c.path}:${c.line}  ${c.body.split('\n')[1]}`);
+const endpoint = `repos/${target.repo}/pulls/${target.pr}`;
+const gh = (args, input) => execFileSync('gh', ['api', ...args], { encoding: 'utf8', ...(input === undefined ? {} : { input }) });
+
+// For --edit: the earlier review and the inline comment each finding replaces.
+let edits = null;
+if (editId) {
+  const review = JSON.parse(gh([`${endpoint}/reviews/${editId}`]));
+  const posted = JSON.parse(gh([`${endpoint}/reviews/${editId}/comments?per_page=100`]));
+  const problems = [];
+  if (!/^(<!-- pr-panel|# pr-panel review)/.test(review.body ?? '')) problems.push(`review ${editId} is not a pr-panel review`);
+  if (review.commit_id !== target.head) problems.push(`review ${editId} was posted on ${String(review.commit_id).slice(0, 10)}, not the reviewed ${target.head.slice(0, 10)}`);
+  if (posted.length >= 100) problems.push('the review has 100 or more inline comments; edit it by hand');
+  const markerOf = (text) => /<!-- pr-panel: (\S+) -->/.exec(text ?? '')?.[1];
+  const byId = new Map(posted.map((c) => [markerOf(c.body), c]));
+  for (const c of comments) {
+    const old = byId.get(markerOf(c.body));
+    if (!old) problems.push(`${c.path}:${c.line} has no posted comment to replace`);
+    else if (old.path !== c.path || (old.line ?? old.original_line) !== c.line) problems.push(`${markerOf(c.body)} was posted at ${old.path}:${old.line ?? old.original_line}, now at ${c.path}:${c.line}`);
+  }
+  const kept = new Set(comments.map((c) => markerOf(c.body)));
+  for (const [id, old] of byId) if (!kept.has(id)) problems.push(`posted comment at ${old.path}:${old.line ?? old.original_line} has no finding now`);
+  if (problems.length) {
+    console.error(`Can't edit review ${editId} in place. Nothing changed.`);
+    for (const p of problems) console.error(`  ${p}`);
+    process.exit(1);
+  }
+  edits = comments.map((c) => ({ id: byId.get(markerOf(c.body)).id, body: c.body }));
+  console.log(`edit: replaces review ${editId}'s body and edits ${edits.length} inline comment(s) in place`);
+}
 if (!send) {
-  console.log(`dry run: nothing posted. payload: ${payloadPath}`);
+  console.log(`dry run: nothing ${editId ? 'edited' : 'posted'}. payload: ${payloadPath}`);
   process.exit(0);
 }
-const endpoint = `repos/${target.repo}/pulls/${target.pr}`;
-const live = JSON.parse(execFileSync('gh', ['api', endpoint], { encoding: 'utf8' }));
+const live = JSON.parse(gh([endpoint]));
 if (live.number !== Number(target.pr) || live.base?.repo?.full_name?.toLowerCase() !== target.repo.toLowerCase() ||
     live.head?.sha !== target.head || !sha.test(live.base?.sha)) {
-  console.error('The live PR does not match the reviewed repository, number or head. Nothing posted.');
+  console.error(`The live PR does not match the reviewed repository, number or head. Nothing ${editId ? 'edited' : 'posted'}.`);
   process.exit(1);
 }
 const base = execFileSync('git', ['-C', target.root, 'merge-base', live.base.sha, target.head], { encoding: 'utf8' }).trim();
@@ -216,7 +251,21 @@ if (base !== target.base) {
   console.error('The PR merge base changed. Review the updated diff before posting.');
   process.exit(1);
 }
-const res = execFileSync('gh', ['api', `${endpoint}/reviews`, '--method', 'POST', '--input', '-'], {
-  input: serialized, encoding: 'utf8',
-});
-console.log(`posted: ${JSON.parse(res).html_url}`);
+if (!editId) {
+  const res = gh([`${endpoint}/reviews`, '--method', 'POST', '--input', '-'], serialized);
+  console.log(`posted: ${JSON.parse(res).html_url}`);
+  process.exit(0);
+}
+const done = [];
+try {
+  const res = gh([`${endpoint}/reviews/${editId}`, '--method', 'PUT', '--input', '-'], JSON.stringify({ body }));
+  done.push('review body');
+  for (const e of edits) {
+    gh([`repos/${target.repo}/pulls/comments/${e.id}`, '--method', 'PATCH', '--input', '-'], JSON.stringify({ body: e.body }));
+    done.push(`comment ${e.id}`);
+  }
+  console.log(`edited: ${JSON.parse(res).html_url} (${done.join(', ')})`);
+} catch (e) {
+  console.error(`Edit stopped partway. Changed so far: ${done.join(', ') || 'nothing'}. Rerun the same command to finish.`);
+  process.exit(1);
+}

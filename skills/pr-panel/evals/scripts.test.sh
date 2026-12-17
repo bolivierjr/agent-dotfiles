@@ -256,12 +256,24 @@ check "post: self-contained evidence passes" '[ $code -eq 0 ] && [ -e "$P3/revie
 mkdir "$T/bin"
 cat > "$T/bin/gh" <<'EOF'
 #!/bin/bash
-case "$2" in
-  repos/o/r/pulls/1) cat "$FAKE/live" ;;
-  repos/o/r/pulls/1/reviews)
-    if [ "$6" = "-" ]; then cat > "$FAKE/sent"; else cp "$6" "$FAKE/sent"; fi
-    echo '{"html_url":"fixture"}' ;;
-  *) exit 2 ;;
+# A stand-in for `gh api`: answers from fixture files and records writes.
+ep=""; method=GET; input=""; args=("$@")
+for ((i=0; i<${#args[@]}; i++)); do
+  case "${args[$i]}" in
+    repos/*) ep="${args[$i]%%\?*}" ;;
+    --method) method="${args[$((i+1))]}" ;;
+    --input) input="${args[$((i+1))]}" ;;
+  esac
+done
+body() { if [ "$input" = "-" ]; then cat; else cat "$input"; fi; }
+case "$method $ep" in
+  "GET repos/o/r/pulls/1") cat "$FAKE/live" ;;
+  "POST repos/o/r/pulls/1/reviews") body > "$FAKE/sent"; echo '{"html_url":"fixture"}' ;;
+  "GET repos/o/r/pulls/1/reviews/77") cat "$FAKE/review" ;;
+  "GET repos/o/r/pulls/1/reviews/77/comments") cat "$FAKE/rcomments" ;;
+  "PUT repos/o/r/pulls/1/reviews/77") body > "$FAKE/put"; echo '{"html_url":"fixture-edit"}' ;;
+  "PATCH repos/o/r/pulls/comments/"*) body > "$FAKE/patched-${ep##*/}"; echo '{}' ;;
+  *) echo "unexpected gh call: $method $ep" >&2; exit 2 ;;
 esac
 EOF
 chmod +x "$T/bin/gh"
@@ -294,6 +306,37 @@ for file in report.md findings.checked.json target.json findings.json lanes.json
   refused "stale $file"
   mv "$T/saved" "$P/$file"
 done
+# --edit: replace an earlier pr-panel review's body and inline comments in place.
+python3 - "$P" "$T" "$HH" <<'EOF2'
+import json,sys
+P,T,HH=sys.argv[1:]
+c=json.load(open(P+'/review-payload.json'))['comments']
+mk=lambda b:b.split('pr-panel: ')[1].split(' ')[0]
+json.dump([dict(id=1000+i,path=x['path'],line=x['line'],body='<!-- pr-panel: %s -->\nold'%mk(x['body'])) for i,x in enumerate(c)],open(T+'/rcomments.full','w'))
+json.dump(dict(id=77,body='<!-- pr-panel -->\nold',commit_id=HH,state='COMMENTED'),open(T+'/review.ok','w'))
+EOF2
+edit_case() { # name, expect (ok|refused), review fixture, comments fixture, [--send]
+  cp "$3" "$T/review"; cp "$4" "$T/rcomments"; rm -f "$T"/put "$T"/patched-*
+  node "$SK/post.mjs" "$P" --edit 77 ${5:-} > "$P/out" 2>&1; code=$?
+  if [ "$2" = ok ]; then [ $code -eq 0 ]; else [ $code -ne 0 ] && [ ! -e "$T/put" ] && ! ls "$T"/patched-* >/dev/null 2>&1; fi
+}
+edited_all() { python3 - "$P" "$T" <<'EOF2'
+import json,glob,sys
+P,T=sys.argv[1:]
+p=json.load(open(P+'/review-payload.json'))
+assert json.load(open(T+'/put'))['body']==p['body']
+got=sorted(json.load(open(f))['body'] for f in glob.glob(T+'/patched-*'))
+assert got==sorted(c['body'] for c in p['comments']) and len(got)==len(p['comments'])>0
+EOF2
+}
+check "edit: dry run changes nothing" 'edit_case dry ok "$T/review.ok" "$T/rcomments.full" && [ ! -e "$T/put" ] && ! ls "$T"/patched-* >/dev/null 2>&1'
+check "edit: --send replaces the body and every inline comment" 'edit_case send ok "$T/review.ok" "$T/rcomments.full" --send && edited_all'
+python3 -c "import json;c=json.load(open('$T/rcomments.full'));json.dump(c[1:],open('$T/rcomments.missing','w'))"
+check "edit: refuses when a finding has no posted comment" 'edit_case missing refused "$T/review.ok" "$T/rcomments.missing" --send && grep -q "has no posted comment to replace" "$P/out"'
+python3 -c "import json;r=json.load(open('$T/review.ok'));r['commit_id']='0'*40;json.dump(r,open('$T/review.stale','w'))"
+check "edit: refuses a review on another commit" 'edit_case stale refused "$T/review.stale" "$T/rcomments.full" --send && grep -q "not the reviewed" "$P/out"'
+python3 -c "import json;r=json.load(open('$T/review.ok'));r['body']='LGTM';json.dump(r,open('$T/review.human','w'))"
+check "edit: refuses a review that isn't pr-panel's" 'edit_case human refused "$T/review.human" "$T/rcomments.full" --send && grep -q "is not a pr-panel review" "$P/out"'
 echo '{"findings":[{"row":"R1","category":"docs","title":"invalid","confidence":"confirmed"}]}' > "$P/findings.json"
 node "$SK/findings.mjs" "$P" >/dev/null 2>&1
 refused "flagged finding"
