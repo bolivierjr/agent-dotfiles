@@ -77,14 +77,21 @@ findings are counted, never shown as findings.
 
 | Row | Problem | Categories |
 |---|---|---|
-| R1 | A correctness or security bug with a concrete failure scenario | correctness, security |
+| R1 | A correctness or security bug with a concrete failure scenario that does real harm (see below) | correctness, security |
 | R2 | Breaks a rule the repo marks as hard, citing the doc and line | convention |
 | R3 | A spec criterion clearly not met, or contradicts a recorded decision | spec, decision |
 | R4 | A surviving mutant on a security, permission or access guard, or on a criterion's core behaviour | test, security |
 | R5 | Any other surviving mutant, a missing or vacuous test, a criterion only partly met | test, spec |
-| R6 | Breaks a softer convention, a doc or comment that now says something false, or a minor correctness issue with no user-visible harm | convention, docs, correctness |
+| R6 | Breaks a softer convention, a doc or comment that now says something false, or a minor correctness issue that does no real harm (see below) | convention, docs, correctness |
 | R7 | Cleanup, reuse, simplification, efficiency with no measured cost, a minor doc fix | cleanup, reuse, simplification, efficiency, docs |
 | R8 | Predates the PR, and the PR doesn't make it reachable | any |
+
+**R1 or R6 for a correctness issue.** Real harm makes it R1: data saved or sent wrong, an action
+taken wrongly or harmfully, an access or security gap, a crash or a stuck flow, or a wrong display
+that persists, or that a person would plausibly act on to their cost (a stale balance or status
+someone decides on). A wrong display that is temporary, corrects itself on the next refresh or
+interaction, and leads to no harmful action is R6, even though the user can see it. Say which in
+`harm`.
 
 R1–R4 are must-fix, R5–R6 should-fix, R7 nit, R8 pre-existing. `scripts/findings.mjs` derives the
 severity from the row, so don't write one.
