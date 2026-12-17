@@ -7,7 +7,7 @@ scripts take the diff from the repository, so posting still works after the work
 Use only a validated report for a PR. A branch with a different tip or a range stays local.
 
 1. Check for an earlier pr-panel review on the PR:
-   `gh api --paginate repos/<repo>/pulls/<pr>/reviews --jq '.[] | select(.body | startswith("# pr-panel review")) | .html_url'`.
+   `gh api --paginate repos/<repo>/pulls/<pr>/reviews --jq '.[] | select(.body | startswith("<!-- pr-panel -->")) | .html_url'`.
    If there is one, say so and ask before posting another. There is no cross-run dedup, so every
    comment would be posted again.
 2. Dry run: `node <skill>/scripts/post.mjs <run_dir>`. It reruns validation in memory,
@@ -31,14 +31,16 @@ What goes where:
   should-fix findings as `issue (non-blocking)` (Conventional Comments labels). A should-fix is a
   real problem the author is expected to fix; it just doesn't hold the merge. Each comment starts
   with `<!-- pr-panel: <id> -->`.
-- **Review body, visible:** the title, verdict line and summary, then any confirmed must-fix or
-  should-fix whose line isn't in the diff's hunks, since GitHub refuses a whole review when one
-  comment points outside the diff.
-- **Review body, one collapsed section** ("Other findings and run details"): questions (plausible
-  findings of any severity), nits, pre-existing findings, rejected findings, strengths and the lanes
-  table.
+- **Review body, visible:** a short header (the verdict, the non-zero counts and where each sits,
+  the reviewed commit, and any lane that didn't run), then any confirmed must-fix or should-fix whose
+  line isn't in the diff's hunks, since GitHub refuses a whole review when one comment points outside
+  the diff. No summary of the PR: its author already knows what it does.
+- **Review body, one collapsed "More" section:** questions (plausible findings, labelled `question
+  (possible <severity>)` with what's unsettled), nits, pre-existing findings and strengths.
 
-The local `report.md` keeps the full report; only the posted review is arranged this way.
+Findings in the body use the inline comments' form: label, title and location, failure scenario,
+evidence and fix. Rows, harm, intent checks, the summary, rejected findings and the lanes table stay
+in the local `report.md`, which the user reads before deciding to post.
 
 If `gh` isn't signed in, or the post fails, say so and leave the report file as the result. Don't
 retry with a changed payload unless you know why it failed.

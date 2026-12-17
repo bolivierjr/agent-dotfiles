@@ -170,13 +170,9 @@ if (process.argv[3] === '--verify') {
     console.error('Validation failed or the saved review changed. Recheck the findings before posting.');
     process.exit(1);
   }
-  // The pieces post.mjs assembles the posted review from.
-  const post = {
-    header: header.join('\n'),
-    rest: rest.filter((part) => part !== null).join('\n'),
-    rendered: Object.fromEntries(counted.map((f) => [f.id, renderFinding(f, 1, false).replace(/^### 1\. /, '### ')])),
-  };
-  process.stdout.write(JSON.stringify({ target, verdict, incomplete, counted, report, post }));
+  // post.mjs renders the posted review from this data; the full report stays local.
+  const skippedLanes = lanes.filter((l) => l.status === 'Skipped').map((l) => ({ lane: l.lane, note: l.note ?? '' }));
+  process.stdout.write(JSON.stringify({ target, verdict, incomplete, counted, report, strengths: input.strengths ?? [], skippedLanes }));
 } else {
   writeFileSync(join(runDir, 'report.md'), report);
   writeFileSync(join(runDir, 'findings.checked.json'), json);

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Build, and with --send post, one COMMENT review. Confirmed must-fix and should-fix findings go
-// inline where GitHub can anchor them; the body holds the verdict, summary, any of those it couldn't
-// anchor, and one collapsed section with everything else.
+// inline where GitHub can anchor them. The body holds a short verdict header, any of those it couldn't
+// anchor, and one collapsed "More" section with questions, nits, pre-existing findings and strengths.
 //
 //   node post.mjs <run_dir> [--send]
 //
@@ -121,14 +121,56 @@ for (const f of checked.counted) {
   comments.push({ path: f.file, line: f.line, side: 'RIGHT', body: parts.join('\n').trim() });
 }
 
-const { post } = checked;
+// The posted review is lean: the PR author already knows what the PR does, and the full report, with
+// the verifier's working, rows and lanes, stays local. Findings use the inline comments' form.
+const short = (sha) => sha.slice(0, 10);
+const loc = (f) => (f.file ? ` · \`${f.file}${Number.isInteger(f.line) ? `:${f.line}` : ''}\`` : '');
+function compact(f, label) {
+  const lines = [`**${label}:** ${f.title}${loc(f)}`, ''];
+  if (f.failure_scenario) lines.push(f.failure_scenario, '');
+  if (f.confidence !== 'confirmed' && f.tried) lines.push(`**Unsettled:** ${f.tried}`, '');
+  for (const e of f.evidence ?? []) lines.push(`- ${e.detail}`);
+  if ((f.evidence ?? []).length) lines.push('');
+  if (f.fix) lines.push(`**Fix:** ${f.fix}`, '');
+  return lines.join('\n');
+}
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const confirmedOf = (sev) => checked.counted.filter((f) => f.confidence === 'confirmed' && f.severity === sev);
+const questions = checked.counted.filter((f) => f.confidence !== 'confirmed' && f.severity !== 'pre-existing');
+const nits = confirmedOf('nit');
+const preExisting = checked.counted.filter((f) => f.severity === 'pre-existing');
+
+const counts = [];
+for (const sev of ['must-fix', 'should-fix']) {
+  const all = confirmedOf(sev);
+  if (!all.length) continue;
+  const below = bodyOnly.filter((f) => f.severity === sev).length;
+  const where = [all.length - below && `${all.length - below} inline`, below && `${below} below`].filter(Boolean).join(', ');
+  counts.push(`${all.length} ${sev} (${where})`);
+}
+const more = [questions.length && plural(questions.length, 'question'), nits.length && plural(nits.length, 'nit'),
+  preExisting.length && `${preExisting.length} pre-existing`].filter(Boolean);
+if (more.length) counts.push(`${more.join(', ')} in "More" below`);
+
+const header = [
+  '<!-- pr-panel -->',
+  `**pr-panel review: ${checked.verdict}**${counts.length ? ` · ${counts.join(' · ')}` : ''}`,
+  '',
+  `Reviewed at \`${short(target.head)}\`.${checked.incomplete ? ' Incomplete: code-review did not run.' : ''}`,
+];
+for (const l of checked.skippedLanes ?? []) header.push(`Not run: ${l.lane}${l.note ? ` (${l.note.replace(/\s+/g, ' ')})` : ''}.`);
+
 const unattached = bodyOnly.length
-  ? `## Must-fix and should-fix not on a changed line (${bodyOnly.length})\n\n${bodyOnly
-      .map((f) => `${post.rendered[f.id]}`)
-      .join('\n')}\n`
+  ? `### Not on a changed line\n\n${bodyOnly.map((f) => compact(f, LABEL[f.severity])).join('\n')}`
   : '';
-const restBody = `<details><summary><b>Other findings and run details</b></summary>\n\n${post.rest}\n</details>\n`;
-let body = [post.header, unattached, restBody].filter(Boolean).join('\n');
+const moreParts = [
+  ...questions.map((f) => compact(f, `question (possible ${f.severity})`)),
+  ...nits.map((f) => compact(f, 'nitpick')),
+  ...preExisting.map((f) => compact(f, 'note (pre-existing)')),
+];
+if ((checked.strengths ?? []).length) moreParts.push(`**Strengths**\n\n${checked.strengths.map((s) => `- ${s}`).join('\n')}\n`);
+const moreBody = moreParts.length ? `<details><summary><b>More</b></summary>\n\n${moreParts.join('\n')}\n</details>\n` : '';
+let body = [header.join('\n'), unattached, moreBody].filter(Boolean).join('\n\n');
 const LIMIT = 60000;
 if (body.length > LIMIT) body = `${body.slice(0, LIMIT)}\n\n_Review cut at ${LIMIT} characters; the full report is local._`;
 const payload = { commit_id: target.head, event: 'COMMENT', body, comments };

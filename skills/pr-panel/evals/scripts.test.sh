@@ -205,26 +205,28 @@ import json,sys
 p=json.load(open(sys.argv[1])); b=p['body']; c=p['comments']; case=sys.argv[2]
 ids=sorted(x['body'].split('pr-panel: ')[1].split(' ')[0] for x in c)
 by={x['body'].split('pr-panel: ')[1].split(' ')[0]:x['body'] for x in c}
-rest=b.index('<summary><b>Other findings and run details</b></summary>')
+rest=b.index('<summary><b>More</b></summary>')
 ok={'inline':ids==['MF','SF'],
     'labels':'**issue (blocking):** mustfix-title' in by.get('MF','') and '**issue (non-blocking):** shouldfix-title' in by.get('SF',''),
-    'offdiff':'not on a changed line (1)' in b and b.index('offdiff-title')<rest,
-    'collapsed':all(b.index(t)>rest for t in ['nit-title','question-title','pre-title','rejected-title']),
-    'header':b.startswith('# pr-panel review') and 'Verdict: needs work' in b[:rest]}[case]
+    'offdiff':'### Not on a changed line' in b and b.index('offdiff-title')<rest,
+    'collapsed':all(b.index(t)>rest for t in ['nit-title','question-title','pre-title']),
+    'local-only':all(t not in b for t in ['rejected-title','| Lane |','R1 ','Intent check']),
+    'header':b.startswith('<!-- pr-panel -->') and 'pr-panel review: needs work' in b[:rest] and '1 must-fix (1 inline)' in b[:rest] and '2 should-fix (1 inline, 1 below)' in b[:rest]}[case]
 sys.exit(0 if ok else 1)
 EOF2
 }
 check "post: only confirmed must-fix and should-fix go inline" 'layout inline'
 check "post: labels are issue (blocking) and issue (non-blocking)" 'layout labels'
 check "post: a must-fix or should-fix off the diff is visible in the body" 'layout offdiff'
-check "post: nits, questions, pre-existing and rejected are collapsed" 'layout collapsed'
+check "post: nits, questions and pre-existing are collapsed under More" 'layout collapsed'
+check "post: rejected, lanes, rows and intent checks stay local" 'layout local-only'
 check "post: body starts with title and verdict" 'layout header'
 
 # A posted review must not cite run files or the run directory, which PR readers can't open. The
 # finding sits off the diff so its evidence is published in the body; inline comments carry no evidence.
 P3="$T/post3"; mkdir -p "$P3"; cp "$P/target.json" "$P3/"
-leak_case() { # name, evidence detail, lane note
-  printf '[{"lane":"code-review","status":"Ran","note":"%s"}]' "$3" > "$P3/lanes.json"
+leak_case() { # name, evidence detail, lane note, [lane status]
+  printf '[{"lane":"code-review","status":"Ran"},{"lane":"docs","status":"%s","note":"%s"}]' "${4:-Ran}" "$3" > "$P3/lanes.json"
   python3 - "$P3" "$2" <<'EOF2'
 import json,sys
 ev=[dict(kind='mutant',detail=sys.argv[2])]
@@ -237,8 +239,8 @@ EOF2
 }
 leak_case x 'k1 SURVIVED: mutants.json.results.json' 'ok'
 check "post: evidence naming a run file is refused" '[ $code -ne 0 ] && grep -q "mutants.json.results.json" "$P3/out" && [ ! -e "$P3/review-payload.json" ]'
-leak_case x 'a mutant dropping plus.txt:2 passed all 3 tests' "see $P3/lane-spec.md"
-check "post: a lane note with the run directory is refused" '[ $code -ne 0 ] && [ ! -e "$P3/review-payload.json" ]'
+leak_case x 'a mutant dropping plus.txt:2 passed all 3 tests' "see $P3/lane-spec.md" Skipped
+check "post: a skipped lane's note with the run directory is refused" '[ $code -ne 0 ] && [ ! -e "$P3/review-payload.json" ]'
 leak_case x 'a mutant dropping plus.txt:2 passed all 3 tests' 'xhigh, 1 finding'
 check "post: self-contained evidence passes" '[ $code -eq 0 ] && [ -e "$P3/review-payload.json" ]'
 
