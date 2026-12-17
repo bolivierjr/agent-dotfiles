@@ -124,12 +124,6 @@ deployment or posting. Never edit the user's checkout, commit, push or post as a
 - Never change a finding's row or confidence to reach a verdict.
 - If a lane fails, mark it `Skipped` with the reason. Continue once any recovery has succeeded.
 
-## Cost
-
-code-review at `xhigh` cost about $4 and took about 10 minutes on a 15-file PR (Claude Code 2.1.350).
-The lanes and the verifier add to that. On a large PR, give the user the file count and ask before
-starting.
-
 ## Files
 
 | Path | What |
