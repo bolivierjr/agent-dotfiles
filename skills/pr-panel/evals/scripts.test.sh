@@ -270,7 +270,9 @@ case "$method $ep" in
   "GET repos/o/r/pulls/1") cat "$FAKE/live" ;;
   "POST repos/o/r/pulls/1/reviews") body > "$FAKE/sent"; echo '{"html_url":"fixture"}' ;;
   "GET repos/o/r/pulls/1/reviews/77") cat "$FAKE/review" ;;
-  "GET repos/o/r/pulls/1/reviews/77/comments") cat "$FAKE/rcomments" ;;
+  # Like the real API: the per-review list has no line; the PR-level list (slurped pages) does.
+  "GET repos/o/r/pulls/1/reviews/77/comments") python3 -c "import json,sys;print(json.dumps([dict(c,line=None,original_line=None,side=None) for c in json.load(open(sys.argv[1]))]))" "$FAKE/rcomments" ;;
+  "GET repos/o/r/pulls/1/comments") echo "[$(cat "$FAKE/rcomments")]" ;;
   "PUT repos/o/r/pulls/1/reviews/77") body > "$FAKE/put"; echo '{"html_url":"fixture-edit"}' ;;
   "PATCH repos/o/r/pulls/comments/"*) body > "$FAKE/patched-${ep##*/}"; echo '{}' ;;
   *) echo "unexpected gh call: $method $ep" >&2; exit 2 ;;
@@ -312,7 +314,9 @@ import json,sys
 P,T,HH=sys.argv[1:]
 c=json.load(open(P+'/review-payload.json'))['comments']
 mk=lambda b:b.split('pr-panel: ')[1].split(' ')[0]
-json.dump([dict(id=1000+i,path=x['path'],line=x['line'],body='<!-- pr-panel: %s -->\nold'%mk(x['body'])) for i,x in enumerate(c)],open(T+'/rcomments.full','w'))
+# Includes a comment from another review (76) with the same marker, which --edit must ignore.
+json.dump([dict(id=1000+i,pull_request_review_id=77,path=x['path'],line=x['line'],side='RIGHT',body='<!-- pr-panel: %s -->\nold'%mk(x['body'])) for i,x in enumerate(c)]
+          +[dict(id=999,pull_request_review_id=76,path='elsewhere.txt',line=1,side='RIGHT',body='<!-- pr-panel: %s -->\nother review'%mk(c[0]['body']))],open(T+'/rcomments.full','w'))
 json.dump(dict(id=77,body='<!-- pr-panel -->\nold',commit_id=HH,state='COMMENTED'),open(T+'/review.ok','w'))
 EOF2
 edit_case() { # name, expect (ok|refused), review fixture, comments fixture, [--send]
@@ -331,7 +335,7 @@ EOF2
 }
 check "edit: dry run changes nothing" 'edit_case dry ok "$T/review.ok" "$T/rcomments.full" && [ ! -e "$T/put" ] && ! ls "$T"/patched-* >/dev/null 2>&1'
 check "edit: --send replaces the body and every inline comment" 'edit_case send ok "$T/review.ok" "$T/rcomments.full" --send && edited_all'
-python3 -c "import json;c=json.load(open('$T/rcomments.full'));json.dump(c[1:],open('$T/rcomments.missing','w'))"
+python3 -c "import json;c=json.load(open('$T/rcomments.full'));json.dump([x for x in c if x['id']!=1000],open('$T/rcomments.missing','w'))"
 check "edit: refuses when a finding has no posted comment" 'edit_case missing refused "$T/review.ok" "$T/rcomments.missing" --send && grep -q "has no posted comment to replace" "$P/out"'
 python3 -c "import json;r=json.load(open('$T/review.ok'));r['commit_id']='0'*40;json.dump(r,open('$T/review.stale','w'))"
 check "edit: refuses a review on another commit" 'edit_case stale refused "$T/review.stale" "$T/rcomments.full" --send && grep -q "not the reviewed" "$P/out"'

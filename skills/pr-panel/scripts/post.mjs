@@ -214,20 +214,21 @@ const gh = (args, input) => execFileSync('gh', ['api', ...args], { encoding: 'ut
 let edits = null;
 if (editId) {
   const review = JSON.parse(gh([`${endpoint}/reviews/${editId}`]));
-  const posted = JSON.parse(gh([`${endpoint}/reviews/${editId}/comments?per_page=100`]));
+  // The per-review comments endpoint returns line: null; the PR-level list carries the real line.
+  const posted = JSON.parse(gh(['--paginate', '--slurp', `${endpoint}/comments?per_page=100`]))
+    .flat().filter((c) => c.pull_request_review_id === Number(editId));
   const problems = [];
   if (!/^(<!-- pr-panel|# pr-panel review)/.test(review.body ?? '')) problems.push(`review ${editId} is not a pr-panel review`);
   if (review.commit_id !== target.head) problems.push(`review ${editId} was posted on ${String(review.commit_id).slice(0, 10)}, not the reviewed ${target.head.slice(0, 10)}`);
-  if (posted.length >= 100) problems.push('the review has 100 or more inline comments; edit it by hand');
   const markerOf = (text) => /<!-- pr-panel: (\S+) -->/.exec(text ?? '')?.[1];
   const byId = new Map(posted.map((c) => [markerOf(c.body), c]));
   for (const c of comments) {
     const old = byId.get(markerOf(c.body));
     if (!old) problems.push(`${c.path}:${c.line} has no posted comment to replace`);
-    else if (old.path !== c.path || (old.line ?? old.original_line) !== c.line) problems.push(`${markerOf(c.body)} was posted at ${old.path}:${old.line ?? old.original_line}, now at ${c.path}:${c.line}`);
+    else if (old.path !== c.path || old.line !== c.line) problems.push(`${markerOf(c.body)} was posted at ${old.path}:${old.line}, now at ${c.path}:${c.line}`);
   }
   const kept = new Set(comments.map((c) => markerOf(c.body)));
-  for (const [id, old] of byId) if (!kept.has(id)) problems.push(`posted comment at ${old.path}:${old.line ?? old.original_line} has no finding now`);
+  for (const [id, old] of byId) if (!kept.has(id)) problems.push(`posted comment at ${old.path}:${old.line} has no finding now`);
   if (problems.length) {
     console.error(`Can't edit review ${editId} in place. Nothing changed.`);
     for (const p of problems) console.error(`  ${p}`);
