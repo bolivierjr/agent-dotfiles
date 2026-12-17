@@ -226,11 +226,14 @@ if (editId) {
   const byId = new Map(posted.map((c) => [markerOf(c.body), c]));
   for (const c of comments) {
     const old = byId.get(markerOf(c.body));
+    // Match where the comment was posted on the reviewed commit; later pushes can mark it outdated.
     if (!old) problems.push(`${c.path}:${c.line} has no posted comment to replace`);
-    else if (old.path !== c.path || old.line !== c.line) problems.push(`${markerOf(c.body)} was posted at ${old.path}:${old.line}, now at ${c.path}:${c.line}`);
+    else if (old.original_commit_id !== target.head || old.path !== c.path || old.original_line !== c.line) {
+      problems.push(`${markerOf(c.body)} was posted at ${old.path}:${old.original_line} on ${String(old.original_commit_id).slice(0, 10)}, now at ${c.path}:${c.line}`);
+    }
   }
   const kept = new Set(comments.map((c) => markerOf(c.body)));
-  for (const [id, old] of byId) if (!kept.has(id)) problems.push(`posted comment at ${old.path}:${old.line} has no finding now`);
+  for (const [id, old] of byId) if (!kept.has(id)) problems.push(`posted comment at ${old.path}:${old.original_line} has no finding now`);
   if (problems.length) {
     console.error(`Can't edit review ${editId} in place. Nothing changed.`);
     for (const p of problems) console.error(`  ${p}`);
@@ -245,7 +248,29 @@ if (!send) {
 }
 const live = JSON.parse(gh([endpoint]));
 if (live.number !== Number(target.pr) || live.base?.repo?.full_name?.toLowerCase() !== target.repo.toLowerCase() ||
-    live.head?.sha !== target.head || !sha.test(live.base?.sha)) {
+    !sha.test(live.base?.sha)) {
+  console.error(`The live PR does not match the reviewed repository or number. Nothing ${editId ? 'edited' : 'posted'}.`);
+  process.exit(1);
+}
+// Editing rewrites a review of the reviewed commit, which stays accurate after later pushes, so only a
+// new post needs the PR still at that commit.
+if (editId) {
+  const done = [];
+  try {
+    const res = gh([`${endpoint}/reviews/${editId}`, '--method', 'PUT', '--input', '-'], JSON.stringify({ body }));
+    done.push('review body');
+    for (const e of edits) {
+      gh([`repos/${target.repo}/pulls/comments/${e.id}`, '--method', 'PATCH', '--input', '-'], JSON.stringify({ body: e.body }));
+      done.push(`comment ${e.id}`);
+    }
+    console.log(`edited: ${JSON.parse(res).html_url} (${done.join(', ')})`);
+    process.exit(0);
+  } catch (e) {
+    console.error(`Edit stopped partway. Changed so far: ${done.join(', ') || 'nothing'}. Rerun the same command to finish.`);
+    process.exit(1);
+  }
+}
+if (live.head?.sha !== target.head) {
   console.error(`The live PR does not match the reviewed repository, number or head. Nothing ${editId ? 'edited' : 'posted'}.`);
   process.exit(1);
 }
@@ -254,21 +279,5 @@ if (base !== target.base) {
   console.error('The PR merge base changed. Review the updated diff before posting.');
   process.exit(1);
 }
-if (!editId) {
-  const res = gh([`${endpoint}/reviews`, '--method', 'POST', '--input', '-'], serialized);
-  console.log(`posted: ${JSON.parse(res).html_url}`);
-  process.exit(0);
-}
-const done = [];
-try {
-  const res = gh([`${endpoint}/reviews/${editId}`, '--method', 'PUT', '--input', '-'], JSON.stringify({ body }));
-  done.push('review body');
-  for (const e of edits) {
-    gh([`repos/${target.repo}/pulls/comments/${e.id}`, '--method', 'PATCH', '--input', '-'], JSON.stringify({ body: e.body }));
-    done.push(`comment ${e.id}`);
-  }
-  console.log(`edited: ${JSON.parse(res).html_url} (${done.join(', ')})`);
-} catch (e) {
-  console.error(`Edit stopped partway. Changed so far: ${done.join(', ') || 'nothing'}. Rerun the same command to finish.`);
-  process.exit(1);
-}
+const res = gh([`${endpoint}/reviews`, '--method', 'POST', '--input', '-'], serialized);
+console.log(`posted: ${JSON.parse(res).html_url}`);

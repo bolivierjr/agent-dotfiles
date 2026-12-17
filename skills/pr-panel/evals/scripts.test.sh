@@ -317,8 +317,10 @@ P,T,HH=sys.argv[1:]
 c=json.load(open(P+'/review-payload.json'))['comments']
 mk=lambda b:b.split('pr-panel: ')[1].split(' ')[0]
 # Includes a comment from another review (76) with the same marker, which --edit must ignore.
-json.dump([dict(id=1000+i,pull_request_review_id=77,path=x['path'],line=x['line'],side='RIGHT',body='<!-- pr-panel: %s -->\nold'%mk(x['body'])) for i,x in enumerate(c)]
-          +[dict(id=999,pull_request_review_id=76,path='elsewhere.txt',line=1,side='RIGHT',body='<!-- pr-panel: %s -->\nother review'%mk(c[0]['body']))],open(T+'/rcomments.full','w'))
+json.dump([dict(id=1000+i,pull_request_review_id=77,path=x['path'],line=x['line'],original_line=x['line'],original_commit_id=HH,side='RIGHT',body='<!-- pr-panel: %s -->\nold'%mk(x['body'])) for i,x in enumerate(c)]
+          +[dict(id=999,pull_request_review_id=76,path='elsewhere.txt',line=1,original_line=1,original_commit_id=HH,side='RIGHT',body='<!-- pr-panel: %s -->\nother review'%mk(c[0]['body']))],open(T+'/rcomments.full','w'))
+# After a later push GitHub marks a comment outdated: line becomes null, original_line stays.
+json.dump([dict(x,line=None) if x['id']==1000 else x for x in json.load(open(T+'/rcomments.full'))],open(T+'/rcomments.outdated','w'))
 json.dump(dict(id=77,body='<!-- pr-panel -->\nold',commit_id=HH,state='COMMENTED'),open(T+'/review.ok','w'))
 EOF2
 edit_case() { # name, expect (ok|refused), review fixture, comments fixture, [--send]
@@ -337,6 +339,12 @@ EOF2
 }
 check "edit: dry run changes nothing" 'edit_case dry ok "$T/review.ok" "$T/rcomments.full" && [ ! -e "$T/put" ] && ! ls "$T"/patched-* >/dev/null 2>&1'
 check "edit: --send replaces the body and every inline comment" 'edit_case send ok "$T/review.ok" "$T/rcomments.full" --send && edited_all'
+check "edit: an outdated comment is matched by where it was posted" 'edit_case outdated ok "$T/review.ok" "$T/rcomments.outdated" --send && edited_all'
+live o/r "$B" 1111111111111111111111111111111111111111
+check "edit: still works after the PR gets new commits" 'edit_case pushed ok "$T/review.ok" "$T/rcomments.full" --send && edited_all'
+rm -f "$T/sent"; node "$SK/post.mjs" "$P" --send > "$P/out" 2>&1
+check "post: a new review is still refused after new commits" '[ $? -ne 0 ] && [ ! -e "$T/sent" ]'
+live o/r "$B" "$HH"
 python3 -c "import json;c=json.load(open('$T/rcomments.full'));json.dump([x for x in c if x['id']!=1000],open('$T/rcomments.missing','w'))"
 check "edit: refuses when a finding has no posted comment" 'edit_case missing refused "$T/review.ok" "$T/rcomments.missing" --send && grep -q "has no posted comment to replace" "$P/out"'
 python3 -c "import json;r=json.load(open('$T/review.ok'));r['commit_id']='0'*40;json.dump(r,open('$T/review.stale','w'))"

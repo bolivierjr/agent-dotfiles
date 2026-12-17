@@ -47,8 +47,10 @@ in the local `report.md`, which the user reads before deciding to post.
 
 To replace an earlier pr-panel review instead of posting a second one, with the user's go-ahead:
 dry-run `node <skill>/scripts/post.mjs <run_dir> --edit <review-id>`, show the user what changes,
-then rerun it with `--send`. It applies the same checks as posting. It edits only a pr-panel review
-posted on the same commit, and matches each inline comment to its finding by marker, file and line.
+then rerun it with `--send`. It applies the same checks as posting, except that the PR may have
+moved on since: the edit rewrites a review of the reviewed commit, which stays accurate. It edits
+only a pr-panel review posted on that commit, and matches each inline comment to its finding by
+marker, file and the line it was posted on, so comments GitHub marks outdated still match.
 It refuses when the inline findings no longer match the posted comments, because GitHub can't add
 comments to a submitted review; in that case post a new review instead. If it stops partway, rerun
 the same command to finish. The review ID is in the URL of the posted review (`#pullrequestreview-<id>`).
