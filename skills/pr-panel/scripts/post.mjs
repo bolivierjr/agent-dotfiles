@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Build, and with --send post, one COMMENT review. Confirmed must-fix and should-fix findings go
 // inline where GitHub can anchor them. The body holds a short verdict header, any of those it couldn't
-// anchor, and one collapsed "More" section with questions, nits, pre-existing findings and strengths.
+// anchor, and one collapsed section, labelled with its contents, holding questions, nits,
+// pre-existing findings and strengths.
 //
 //   node post.mjs <run_dir> [--send]
 //
@@ -150,7 +151,7 @@ for (const sev of ['must-fix', 'should-fix']) {
 }
 const more = [questions.length && plural(questions.length, 'question'), nits.length && plural(nits.length, 'nit'),
   preExisting.length && `${preExisting.length} pre-existing`].filter(Boolean);
-if (more.length) counts.push(`${more.join(', ')} in "More" below`);
+if (more.length) counts.push(`${more.join(', ')} in the collapsed section below`);
 
 const header = [
   '<!-- pr-panel -->',
@@ -169,7 +170,10 @@ const moreParts = [
   ...preExisting.map((f) => compact(f, 'note (pre-existing)')),
 ];
 if ((checked.strengths ?? []).length) moreParts.push(`**Strengths**\n\n${checked.strengths.map((s) => `- ${s}`).join('\n')}\n`);
-const moreBody = moreParts.length ? `<details><summary><b>More</b></summary>\n\n${moreParts.join('\n')}\n</details>\n` : '';
+// The collapsed section's label says what it holds, so nits and questions are visible unexpanded.
+const moreLabel = [questions.length && plural(questions.length, 'question'), nits.length && plural(nits.length, 'nitpick'),
+  preExisting.length && `${preExisting.length} pre-existing`, (checked.strengths ?? []).length && 'strengths'].filter(Boolean).join(' · ');
+const moreBody = moreParts.length ? `<details><summary><b>${moreLabel}</b></summary>\n\n${moreParts.join('\n')}\n</details>\n` : '';
 let body = [header.join('\n'), unattached, moreBody].filter(Boolean).join('\n\n');
 const LIMIT = 60000;
 if (body.length > LIMIT) body = `${body.slice(0, LIMIT)}\n\n_Review cut at ${LIMIT} characters; the full report is local._`;

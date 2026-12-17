@@ -35,8 +35,9 @@ What goes where:
   the reviewed commit, and any lane that didn't run), then any confirmed must-fix or should-fix whose
   line isn't in the diff's hunks, since GitHub refuses a whole review when one comment points outside
   the diff. No summary of the PR: its author already knows what it does.
-- **Review body, one collapsed "More" section:** questions (plausible findings, labelled `question
-  (possible <severity>)` with what's unsettled), nits, pre-existing findings and strengths.
+- **Review body, one collapsed section** labelled with what it holds (for example "1 question · 2
+  nitpicks · 2 pre-existing · strengths"): questions (plausible findings, labelled `question (possible
+  <severity>)` with what's unsettled), nits, pre-existing findings and strengths.
 
 Findings in the body use the inline comments' form: label, title and location, failure scenario,
 evidence and fix. Rows, harm, intent checks, the summary, rejected findings and the lanes table stay

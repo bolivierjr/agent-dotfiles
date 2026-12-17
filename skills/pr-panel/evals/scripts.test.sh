@@ -205,7 +205,7 @@ import json,sys
 p=json.load(open(sys.argv[1])); b=p['body']; c=p['comments']; case=sys.argv[2]
 ids=sorted(x['body'].split('pr-panel: ')[1].split(' ')[0] for x in c)
 by={x['body'].split('pr-panel: ')[1].split(' ')[0]:x['body'] for x in c}
-rest=b.index('<summary><b>More</b></summary>')
+rest=b.index('<details><summary><b>1 question · 1 nitpick · 1 pre-existing</b></summary>')
 ok={'inline':ids==['MF','SF'],
     'labels':'**issue (blocking):** mustfix-title' in by.get('MF','') and '**issue (non-blocking):** shouldfix-title' in by.get('SF',''),
     'offdiff':'### Not on a changed line' in b and b.index('offdiff-title')<rest,
@@ -218,7 +218,7 @@ EOF2
 check "post: only confirmed must-fix and should-fix go inline" 'layout inline'
 check "post: labels are issue (blocking) and issue (non-blocking)" 'layout labels'
 check "post: a must-fix or should-fix off the diff is visible in the body" 'layout offdiff'
-check "post: nits, questions and pre-existing are collapsed under More" 'layout collapsed'
+check "post: nits, questions and pre-existing are collapsed under a label naming them" 'layout collapsed'
 check "post: rejected, lanes, rows and intent checks stay local" 'layout local-only'
 check "post: body starts with title and verdict" 'layout header'
 
