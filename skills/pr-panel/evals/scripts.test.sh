@@ -1,0 +1,271 @@
+#!/usr/bin/env bash
+# Regression tests for pr-panel's scripts. Builds every fixture in a temporary directory and touches
+# nothing else. Run after any change to scripts/:   bash evals/scripts.test.sh
+set -uo pipefail
+
+SK="$(cd "$(dirname "$0")/../scripts" && pwd)"
+T=$(mktemp -d "${TMPDIR:-/tmp}/pr-panel-test.XXXXXX")
+T=$(cd "$T" && pwd -P)
+trap 'rm -rf "$T"' EXIT
+fails=0
+pass() { echo "ok    $1"; }
+fail() { echo "FAIL  $1"; fails=$((fails + 1)); }
+check() { if eval "$2"; then pass "$1"; else fail "$1"; fi; }
+sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
+
+# ---------- worktree.sh ----------
+R="$T/repo"
+mkdir -p "$R/config" && cd "$R" && git init -q && git config user.email t@t && git config user.name t
+echo '{"name":"x"}' > package.json
+printf 'linked_paths: [node_modules, config/seed.db]\n' > spec-workflow.yaml
+printf 'node_modules\nconfig/seed.db\n' > .gitignore
+git add -A && git commit -qm base && H=$(git rev-parse HEAD)
+mkdir -p node_modules && echo seed > config/seed.db
+
+"$SK/worktree.sh" add "$R" rel/wt "$H" >/dev/null 2>&1; check "worktree: relative path refused" '[ $? -eq 2 ]'
+"$SK/worktree.sh" add "$R" "$R/new/wt" "$H" >/dev/null 2>&1; check "worktree: path inside repo refused" '[ $? -eq 2 ] && [ ! -e "$R/new" ]'
+"$SK/worktree.sh" add "$R" "$T/x/../repo/in" "$H" >/dev/null 2>&1; check "worktree: .. into repo refused" '[ $? -eq 2 ]'
+ln -s "$R" "$T/link"
+"$SK/worktree.sh" add "$R" "$T/link/in" "$H" >/dev/null 2>&1; check "worktree: symlink into repo refused" '[ $? -eq 2 ]'
+mkdir -p "$T/sib" && git -C "$T/sib" init -q && touch "$T/sib/keep"
+"$SK/worktree.sh" add "$R" "$T/sib" "$H" >/dev/null 2>&1; check "worktree: other repo left alone" '[ $? -ne 0 ] && [ -e "$T/sib/keep" ]'
+out=$("$SK/worktree.sh" add "$R" "$T/run/wt" "$H" 2>&1)
+check "worktree: add prints path" '[ "$out" = "$T/run/wt" ]'
+check "worktree: node_modules linked" '[ -L "$T/run/wt/node_modules" ]'
+check "worktree: linked_paths linked" '[ -L "$T/run/wt/config/seed.db" ]'
+check "worktree: hooks off (no post-checkout effects)" '[ -z "$(git -C "$T/run/wt" status --porcelain)" ]'
+"$SK/worktree.sh" add "$R" "$T/run/wt" "$H" >/dev/null 2>&1; check "worktree: re-add replaces" '[ $? -eq 0 ]'
+"$SK/worktree.sh" remove "$R" "$T/run/wt" >/dev/null 2>&1
+check "worktree: remove" '[ ! -e "$T/run/wt" ] && [ -z "$(git -C "$R" worktree list | grep run/wt)" ]'
+
+mkdir -p "$T/beyond"
+ln -s "$T/beyond" destination
+git add destination && git commit -qm 'add symlink fixture'
+git update-index --add --cacheinfo 120000,"$(git rev-parse HEAD:destination)",config
+git commit -qm 'symlink parent of linked file'
+"$SK/worktree.sh" add "$R" "$T/run/wt" "$(git rev-parse HEAD)" >/dev/null 2>&1
+check "worktree: refuses symlinked destination parent before linking" '[ $? -ne 0 ] && [ ! -e "$T/beyond/seed.db" ]'
+"$SK/worktree.sh" remove "$R" "$T/run/wt" >/dev/null 2>&1
+
+# ---------- mutate.mjs ----------
+M="$T/mut"; mkdir -p "$M/src" && echo "gitdir: elsewhere" > "$M/.git"
+cat > "$M/src/calc.js" <<'EOF'
+function clamp(x, lo, hi) {
+  if (x < lo) return lo;
+  if (x > hi) return hi;
+  return x;
+}
+function loop(n) { return n; }
+module.exports = { clamp, loop };
+EOF
+cat > "$M/test.js" <<'EOF'
+const assert = require('assert'); const { clamp, loop } = require('./src/calc');
+assert.strictEqual(clamp(-1, 0, 10), 0); assert.strictEqual(clamp(5, 0, 10), 5); loop(1);
+EOF
+echo 'process.exit(1)' > "$M/fail.js"
+mkdir -p "$T/ext" && echo 'x = 1' > "$T/ext/lib.js" && ln -s "$T/ext" "$M/node_modules"
+printf 'caf\xe9 = 1\n' > "$M/latin1.txt"
+S0=$(sha "$M/src/calc.js")
+cat > "$T/m.json" <<'EOF'
+[
+ {"name":"killed","file":"src/calc.js","from":"if (x < lo) return lo;","to":"if (x < lo) return hi;","test":"node test.js"},
+ {"name":"survived","file":"src/calc.js","from":"if (x > hi) return hi;","to":"if (x > hi) return x;","test":"node test.js"},
+ {"name":"declared","file":"src/calc.js","from":"return n; }","to":"return n + 0; }","test":"node test.js","expect":"survives","why":"equivalent"},
+ {"name":"unexpected","file":"src/calc.js","from":"return x;\n}","to":"return -1;\n}","test":"node test.js","expect":"survives","why":"wrong"},
+ {"name":"misanchored","file":"src/calc.js","from":"return","to":"throw","test":"node test.js"},
+ {"name":"aborted","file":"src/calc.js","from":"return x;\n}","to":"return 0;\n}","test":"node fail.js"},
+ {"name":"timeout","file":"src/calc.js","from":"function loop(n) { return n; }","to":"function loop(n) { while(true){} }","test":"node test.js"},
+ {"name":"outside","file":"../etc","from":"a","to":"b","test":"node test.js"},
+ {"name":"via-link","file":"node_modules/lib.js","from":"x = 1","to":"x = 2","test":"node test.js"},
+ {"name":"latin1","file":"latin1.txt","from":"= 1","to":"= 2","test":"node test.js"},
+ {"name":"empty-to","file":"src/calc.js","from":"  if (x < lo) return lo;\n","to":"","test":"node test.js"},
+ {"name":"same","file":"src/calc.js","from":"return x;","to":"return x;","test":"node test.js"},
+ {"name":"deletes-file","file":"src/calc.js","from":"if (x > hi) return hi;","to":"if (x > hi) return x;","test":"node test.js; rm -f src/calc.js; exit 0"}
+]
+EOF
+node "$SK/mutate.mjs" "$T/m.json" --root "$M" --timeout 5 > "$T/m.out" 2>&1
+v() { python3 -c "import json,sys;print({r['name']:r['verdict'] for r in json.load(open('$T/m.json.results.json'))}.get('$1'))"; }
+for pair in killed:KILLED survived:SURVIVED declared:DECLARED unexpected:UNEXPECTED misanchored:MISANCHORED \
+  aborted:ABORTED timeout:TIMEOUT outside:INVALID via-link:INVALID latin1:INVALID empty-to:KILLED same:INVALID deletes-file:SURVIVED; do
+  check "mutate: ${pair%%:*} -> ${pair##*:}" '[ "$(v ${pair%%:*})" = "${pair##*:}" ]'
+done
+check "mutate: source restored byte-for-byte" '[ "$(sha "$M/src/calc.js")" = "$S0" ]'
+check "mutate: link target untouched" 'grep -q "x = 1" "$T/ext/lib.js"'
+check "mutate: baselineTail recorded" 'python3 -c "import json;r=json.load(open(\"$T/m.json.results.json\"));assert \"baselineTail\" in r[0]"'
+node "$SK/mutate.mjs" "$T/m.json" --root "$R" >/dev/null 2>&1; check "mutate: main checkout refused" '[ $? -eq 2 ]'
+
+cat > "$T/slow.json" <<'EOF'
+[{"name":"slow","file":"src/calc.js","from":"if (x < lo) return lo;","to":"if (x < lo) return hi;","test":"sleep 2 && node test.js"}]
+EOF
+node "$SK/mutate.mjs" "$T/slow.json" --root "$M" --timeout 30 >/dev/null 2>&1 & P=$!; sleep 3; kill -9 $P; wait $P 2>/dev/null
+check "mutate: crash leaves journal" '[ -e "$T/slow.json.journal.json" ]'
+node "$SK/mutate.mjs" "$T/slow.json" --root "$M" >/dev/null 2>&1; check "mutate: refuses while journal exists" '[ $? -eq 1 ]'
+node "$SK/mutate.mjs" "$T/slow.json" --root "$M" --restore >/dev/null 2>&1
+check "mutate: --restore puts bytes back" '[ "$(sha "$M/src/calc.js")" = "$S0" ] && [ ! -e "$T/slow.json.journal.json" ]'
+cat > "$T/sig.json" <<'EOF'
+[{"name":"sig","file":"src/calc.js","from":"if (x < lo) return lo;","to":"if (x < lo) return hi;","test":"grep -q 'return hi' src/calc.js && kill -INT $$; node test.js"},
+ {"name":"next","file":"src/calc.js","from":"if (x > hi) return hi;","to":"if (x > hi) return x;","test":"node test.js"}]
+EOF
+node "$SK/mutate.mjs" "$T/sig.json" --root "$M" >/dev/null 2>&1
+check "mutate: signal -> INTERRUPTED and stop" 'python3 -c "import json;r=json.load(open(\"$T/sig.json.results.json\"));assert [x[\"verdict\"] for x in r]==[\"INTERRUPTED\"]"'
+check "mutate: restored after interrupt" '[ "$(sha "$M/src/calc.js")" = "$S0" ]'
+
+cat > "$M/child.js" <<'EOF'
+const fs = require('node:fs');
+if (fs.readFileSync('src/calc.js','utf8').includes('return 99;')) {
+  fs.writeFileSync('started','yes');
+  setTimeout(() => fs.writeFileSync('late','yes'), 1600);
+}
+EOF
+cat > "$T/child.json" <<'EOF'
+[{"name":"child","file":"src/calc.js","from":"return n; }","to":"return 99; }","test":"node child.js && echo ok"}]
+EOF
+node "$SK/mutate.mjs" "$T/child.json" --root "$M" --timeout 1 >/dev/null 2>&1
+sleep 1
+check "mutate: timeout stops shell children" '[ -e "$M/started" ] && [ ! -e "$M/late" ] && grep -q TIMEOUT "$T/child.json.results.json" && [ "$(sha "$M/src/calc.js")" = "$S0" ]'
+echo 'before' > "$T/beyond/plain"
+printf '[{"name":"root","file":"plain","from":"before","to":"after","test":"true"}]\n' > "$T/plain.json"
+node "$SK/mutate.mjs" "$T/plain.json" --root "$T/beyond" >/dev/null 2>&1
+check "mutate: refuses a plain directory" '[ $? -eq 2 ]'
+printf '{"path":"%s","original":"c2VlZAo=","originalSha":"%s","mutatedSha":"%s"}\n' "$T/beyond/plain" "$(sha "$R/config/seed.db")" "$(sha "$T/beyond/plain")" > "$T/plain.json.journal.json"
+node "$SK/mutate.mjs" "$T/plain.json" --root "$M" --restore >/dev/null 2>&1
+check "mutate: restore stays in its worktree" '[ $? -ne 0 ] && grep -qx before "$T/beyond/plain"'
+
+# ---------- findings.mjs ----------
+F="$T/f"; mkdir -p "$F"
+echo '{"repo":"o/r","pr":1,"base":"a","head":"b","title":"t","root":"/x"}' > "$F/target.json"
+ok='[{"lane":"code-review","status":"Ran","note":"a\nb"}]'
+run_f() { printf '%s' "$1" > "$F/findings.json"; printf '%s' "${2:-$ok}" > "$F/lanes.json"; node "$SK/findings.mjs" "$F" > "$F/out" 2>&1; code=$?; }
+case_f() { # name, findings json, expected exit, grep pattern ('' for none), [lanes json]
+  run_f "$2" "${5:-}"
+  if [ "$code" = "$3" ] && { [ -z "$4" ] || grep -q "$4" "$F/out"; }; then pass "findings: $1"; else fail "findings: $1 (exit $code)"; fi
+}
+ev='[{"kind":"trace","detail":"a.cls:3"}]'
+case_f "top-level array -> exit 1" '[]' 1 ''
+case_f "misspelt key -> exit 1" '{"finding":[]}' 1 ''
+case_f "confirmed R1 (capitalised) -> needs work" '{"findings":[{"title":"x","row":"R1","category":"Security","confidence":"Confirmed","harm":"h","intent":"i","evidence":'"$ev"'}]}' 0 'Verdict: needs work'
+case_f "no evidence -> plausible" '{"findings":[{"title":"x","row":"R1","category":"correctness","confidence":"confirmed","harm":"h","intent":"i","tried":"t","evidence":[]}]}' 0 'ship with fixes'
+case_f "string evidence flagged" '{"findings":[{"title":"x","row":"R1","category":"correctness","confidence":"confirmed","harm":"h","intent":"i","evidence":["t"]}]}' 1 ''
+case_f "R4 without mutant -> plausible" '{"findings":[{"title":"x","row":"R4","category":"test","confidence":"confirmed","tried":"checked trace only","harm":"h","intent":"i","evidence":'"$ev"'}]}' 0 '1 question'
+case_f "demoted R4 needs tried" '{"findings":[{"title":"x","row":"R4","category":"test","confidence":"confirmed","harm":"h","intent":"i","evidence":'"$ev"'}]}' 1 'tried'
+case_f "untyped evidence" '{"findings":[{"title":"x","row":"R1","category":"correctness","confidence":"confirmed","harm":"h","intent":"i","evidence":[{"detail":"t"}]}]}' 1 'kind'
+case_f "unknown evidence" '{"findings":[{"title":"x","row":"R6","category":"docs","confidence":"confirmed","evidence":[{"kind":"guess","detail":"t"}]}]}' 1 'kind'
+case_f "wrong category flagged, verdict not ship" '{"findings":[{"title":"x","row":"R1","category":"cleanup","confidence":"confirmed","evidence":'"$ev"'}]}' 1 'ship with fixes'
+case_f "plausible R1 needs tried" '{"findings":[{"title":"x","row":"R1","category":"security","confidence":"plausible"}]}' 1 ''
+case_f "rejection needs reason" '{"findings":[],"rejected":[{"title":"y"}]}' 1 ''
+case_f "R6 correctness allowed" '{"findings":[{"title":"x","row":"R6","category":"correctness","confidence":"confirmed","evidence":'"$ev"'}]}' 0 '1 should-fix'
+case_f "code-review skipped -> incomplete" '{"findings":[]}' 0 'incomplete' '[{"lane":"code-review","status":"Skipped"}]'
+run_f '{"findings":[]}'
+check "findings: newline in lane note kept in one row" 'grep -q "| code-review | Ran | a b |" "$F/report.md"'
+
+# ---------- post.mjs ----------
+P="$T/post"; PR="$T/postrepo"; mkdir -p "$P" "$PR"; cd "$PR" && git init -q && git config user.email t@t && git config user.name t
+git config diff.noprefix true && git config diff.renames false
+printf 'a\nb\n' > "sp ace.txt"; printf 'x\n' > "café.txt"; printf 'q\n' > 'quo"te.txt'; printf 'one\ntwo\nthree\n' > plus.txt
+printf 'gone\n' > del.txt; printf 'r1\nr2\nr3\nr4\nr5\n' > old.txt; printf 'n' > nonl.txt
+git add -A && git commit -qm base && B=$(git rev-parse HEAD)
+printf 'a\nb\nc\n' > "sp ace.txt"; printf 'x\ny\n' > "café.txt"; printf 'q\nw\n' > 'quo"te.txt'; printf 'one\n++ tricky\ntwo\nthree\nfour\n' > plus.txt
+git rm -q del.txt; git mv old.txt new.txt; printf 'r1\nr2\nr3\nr4\nr5\nr6\n' > new.txt; printf 'n\nm' > nonl.txt
+git add -A && git commit -qm head && HH=$(git rev-parse HEAD)
+echo "{\"repo\":\"o/r\",\"pr\":1,\"base\":\"$B\",\"head\":\"$HH\",\"root\":\"$PR\"}" > "$P/target.json"
+echo "$ok" > "$P/lanes.json"
+python3 - "$P" <<'EOF'
+import json,sys
+yes=[("sp ace.txt",3),("café.txt",2),('quo"te.txt',2),("plus.txt",2),("plus.txt",5),("new.txt",6),("nonl.txt",2)]
+no=[("del.txt",1),("plus.txt",40),("new.txt",2)]
+c=[{"id":f"Y{i}","title":"y","file":p,"line":l,"severity":"should-fix","confidence":"confirmed"} for i,(p,l) in enumerate(yes)]
+c+=[{"id":f"N{i}","title":"n","file":p,"line":l,"severity":"should-fix","confidence":"confirmed"} for i,(p,l) in enumerate(no)]
+for finding in c:
+    finding.update(row='R6',category='docs',evidence=[dict(kind='doc',detail='README:1')])
+json.dump({"findings":c},open(sys.argv[1]+'/findings.json','w'))
+EOF
+node "$SK/findings.mjs" "$P" >/dev/null
+node "$SK/post.mjs" "$P" > "$P/out" 2>&1
+check "post: dry run posts nothing" 'grep -q "dry run: nothing posted" "$P/out"'
+check "post: anchors exactly the in-diff lines" 'python3 -c "import json;p=json.load(open(\"$P/review-payload.json\"));ids=sorted(c[\"body\"].split(\"pr-panel: \")[1].split(\" \")[0] for c in p[\"comments\"]);assert ids==[f\"Y{i}\" for i in range(7)], ids"'
+check "post: event is COMMENT" 'python3 -c "import json;assert json.load(open(\"$P/review-payload.json\"))[\"event\"]==\"COMMENT\""'
+
+# Where each kind of finding goes in the posted review.
+P2="$T/post2"; mkdir -p "$P2"; cp "$P/target.json" "$P/lanes.json" "$P2/"
+python3 - "$P2" <<'EOF2'
+import json,sys
+ev=[dict(kind='trace',detail='plus.txt:2')]
+f=[dict(id='MF',title='mustfix-title',file='plus.txt',line=2,row='R1',category='correctness',confidence='confirmed',harm='h',intent='i',evidence=ev),
+   dict(id='SF',title='shouldfix-title',file='plus.txt',line=5,row='R6',category='docs',confidence='confirmed',evidence=ev),
+   dict(id='SFOFF',title='offdiff-title',file='plus.txt',line=40,row='R5',category='test',confidence='confirmed',evidence=ev),
+   dict(id='NIT',title='nit-title',file='sp ace.txt',line=3,row='R7',category='cleanup',confidence='confirmed',evidence=ev),
+   dict(id='Q',title='question-title',file='café.txt',line=2,row='R1',category='security',confidence='plausible',tried='t'),
+   dict(id='PRE',title='pre-title',file='new.txt',line=6,row='R8',category='correctness',confidence='confirmed',evidence=ev)]
+json.dump({"findings":f,"rejected":[dict(title='rejected-title',lanes=['code-review'],reason='a.cls:1 shows it is intended')]},open(sys.argv[1]+'/findings.json','w'))
+EOF2
+node "$SK/findings.mjs" "$P2" >/dev/null 2>&1
+node "$SK/post.mjs" "$P2" > "$P2/out" 2>&1
+layout() { python3 - "$P2/review-payload.json" "$1" <<'EOF2'
+import json,sys
+p=json.load(open(sys.argv[1])); b=p['body']; c=p['comments']; case=sys.argv[2]
+ids=sorted(x['body'].split('pr-panel: ')[1].split(' ')[0] for x in c)
+by={x['body'].split('pr-panel: ')[1].split(' ')[0]:x['body'] for x in c}
+rest=b.index('<summary><b>Other findings and run details</b></summary>')
+ok={'inline':ids==['MF','SF'],
+    'labels':'**issue (blocking):** mustfix-title' in by.get('MF','') and '**issue (non-blocking):** shouldfix-title' in by.get('SF',''),
+    'offdiff':'not on a changed line (1)' in b and b.index('offdiff-title')<rest,
+    'collapsed':all(b.index(t)>rest for t in ['nit-title','question-title','pre-title','rejected-title']),
+    'header':b.startswith('# pr-panel review') and 'Verdict: needs work' in b[:rest]}[case]
+sys.exit(0 if ok else 1)
+EOF2
+}
+check "post: only confirmed must-fix and should-fix go inline" 'layout inline'
+check "post: labels are issue (blocking) and issue (non-blocking)" 'layout labels'
+check "post: a must-fix or should-fix off the diff is visible in the body" 'layout offdiff'
+check "post: nits, questions, pre-existing and rejected are collapsed" 'layout collapsed'
+check "post: body starts with title and verdict" 'layout header'
+
+mkdir "$T/bin"
+cat > "$T/bin/gh" <<'EOF'
+#!/bin/bash
+case "$2" in
+  repos/o/r/pulls/1) cat "$FAKE/live" ;;
+  repos/o/r/pulls/1/reviews)
+    if [ "$6" = "-" ]; then cat > "$FAKE/sent"; else cp "$6" "$FAKE/sent"; fi
+    echo '{"html_url":"fixture"}' ;;
+  *) exit 2 ;;
+esac
+EOF
+chmod +x "$T/bin/gh"
+export PATH="$T/bin:$PATH" FAKE="$T"
+[ "$(command -v gh)" = "$T/bin/gh" ] || exit 2
+live() { printf '{"number":1,"base":{"repo":{"full_name":"%s"},"sha":"%s"},"head":{"sha":"%s"}}\n' "$1" "$2" "$3" > "$T/live"; }
+refused() {
+  rm -f "$T/sent"
+  if node "$SK/post.mjs" "$P" --send > "$P/out" 2>&1 || [ -e "$T/sent" ]; then fail "post: $1"; else pass "post: $1"; fi
+}
+live o/r "$B" "$B"
+refused "changed PR head"
+live other/r "$B" "$HH"
+refused "wrong repo"
+live o/r "$HH" "$HH"
+refused "changed merge base"
+live o/r "$B" "$HH"
+rm -f "$T/sent"
+node "$SK/post.mjs" "$P" --send > "$P/out" 2>&1
+check "post: matching target sends preview to fake gh" '[ $? -eq 0 ] && cmp "$T/sent" "$P/review-payload.json"'
+for file in report.md findings.checked.json target.json findings.json lanes.json; do
+  cp "$P/$file" "$T/saved"
+  case "$file" in
+    report.md) echo stale >> "$P/$file" ;;
+    findings.checked.json) sed 's/"title": "y"/"title": "stale"/' "$T/saved" > "$P/$file" ;;
+    target.json) sed 's/"root"/"title":"changed","root"/' "$T/saved" > "$P/$file" ;;
+    findings.json) echo '{"findings":[]}' > "$P/$file" ;;
+    lanes.json) echo '[]' > "$P/$file" ;;
+  esac
+  refused "stale $file"
+  mv "$T/saved" "$P/$file"
+done
+echo '{"findings":[{"row":"R1","category":"docs","title":"invalid","confidence":"confirmed"}]}' > "$P/findings.json"
+node "$SK/findings.mjs" "$P" >/dev/null 2>&1
+refused "flagged finding"
+node "$SK/post.mjs" "$P" >/dev/null 2>&1
+check "post: failed validation also blocks dry run" '[ $? -ne 0 ]'
+
+echo
+if [ $fails -eq 0 ]; then echo "all passed"; else echo "$fails failed"; exit 1; fi

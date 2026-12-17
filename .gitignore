@@ -1,0 +1,3 @@
+.DS_Store
+# Per-repo profiles name internal PRs, tickets and paths; they stay local.
+skills/*/profiles/private/
