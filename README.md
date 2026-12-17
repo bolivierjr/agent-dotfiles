@@ -19,5 +19,5 @@ ln -s "$PWD/skills/<skill>" ~/.agents/skills/<skill>   # Codex
 
 ## Private files
 
-A skill keeps repository-specific material, such as internal PR numbers, tickets and paths, in
-`skills/<skill>/profiles/private/`, which git ignores. Back those up separately.
+A skill keeps repository-specific eval cases, which name internal PR numbers, tickets and paths, in
+`skills/<skill>/evals/private/`, which git ignores. Back those up separately.

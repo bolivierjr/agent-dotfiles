@@ -22,7 +22,8 @@ code-review already reads the CLAUDE.md files themselves. Your value is in the l
 doesn't follow, and in rules specific to the repo. Skip what CI's linters enforce, unless the diff
 turns a linter off (an `eslint-disable`, a suppression) and a rule forbids that.
 
-If the repo ships a code-standards skill (the repo profile may name it), read it by path.
+If the repo ships a code-standards skill (look in its `.claude/skills` or `.agents/skills`), read it by
+path.
 Apply its review criteria to the touched files. Run its checks only when permitted by the host and
 your role. Verify its claims yourself.
 

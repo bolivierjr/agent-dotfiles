@@ -12,7 +12,7 @@ authorized below. The verifier can also use the local procedures for specific co
 
 ## Aim where other checks don't reach
 
-If the repo profile or the repo's docs say the build already breaks each change against its tests
+If the repo's docs or config (a `spec-workflow.yaml`, say) show the build already breaks each change against its tests
 (a spec-driven build's break check, say), don't repeat that. Spend your mutants, at most 12, in this
 order:
 
@@ -40,8 +40,8 @@ nonzero exit. Recover interrupted runs before starting another batch.
 
 ### Repo-provided runners
 
-Use the repo's own mutation procedure for a language when one exists. The repo profile names it if
-there is a profile. Otherwise look for one in the repo's `.claude/skills`, `.agents/skills` or docs.
+Use the repo's own mutation procedure for a language when one exists. Look for one in the repo's
+`.claude/skills`, `.agents/skills` or docs, and read what it says it can't judge.
 Run it from `wt-mut` with absolute paths, capture its output to a log in the run directory and cite
 that log, and use its own recovery command. Confirm the intended test ran, since a name filter can
 match more than one. Correct mis-filtered and non-compiling mutants before drawing conclusions, and

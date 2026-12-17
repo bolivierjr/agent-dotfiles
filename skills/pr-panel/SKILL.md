@@ -43,9 +43,7 @@ In Claude Code use `/pr-panel`. In Codex use `$pr-panel` with the same arguments
 
 1. **Set up.** Resolve repo, PR, base and head. Create the run directory, write `target.json`, and
    create the read-only worktree `wt`, plus `wt-mut` when the mutation lane will run:
-   [setup](references/setup.md). If `<skill>/profiles/private/<owner>-<repo>.md` exists, read it: it
-   holds what the lanes can't discover in that repository ([profiles](profiles/README.md)). Then run
-   `node <skill>/scripts/previous.mjs <run_dir>`. If it writes `previous.json`, this is a follow-up
+   [setup](references/setup.md). Then run `node <skill>/scripts/previous.mjs <run_dir>`. If it writes `previous.json`, this is a follow-up
    to an earlier pr-panel review: tell each lane which commits are new since that review's head
    (`git log <previous head>..<head>`) and to look hardest there, while still reviewing the whole PR.
 2. **Choose the lanes.** Launch every lane below; each decides for itself whether it is `N/A` and
@@ -65,8 +63,7 @@ In Claude Code use `/pr-panel`. In Codex use `$pr-panel` with the same arguments
 3. **Launch the lanes.** Start the headless Claude CLI as [described here](references/code-review.md).
    For every other lane, give a separate agent the brief's absolute path to read and follow, its
    worktree (`wt-mut` for mutation, `wt` for the rest), base and head, run directory, lane file
-   (`<run_dir>/lane-<name>.md`), `<skill>`, and the repo profile's section for that lane if there is
-   one. Pass the role permissions below to every agent.
+   (`<run_dir>/lane-<name>.md`) and `<skill>`. Pass the role permissions below to every agent.
    - Conventions gets the changed files (`git diff --name-only <base>...<head>`). For more than
      about 40 files across several areas, assign an agent and a separate lane file to each area.
    - Spec gets the PR title, body and branch name.
@@ -141,5 +138,4 @@ deployment or posting. Never edit the user's checkout, commit, push or post as a
 | `scripts/post.mjs` | Builds the review payload; posts only with `--send` |
 | `scripts/previous.mjs` | Finds the previous run of the same PR for a follow-up review |
 | `scripts/github.mjs` | Shared GitHub helpers: what counts as a pr-panel review and marker |
-| `profiles/` | Per-repo hints and eval sets, kept local in `profiles/private/` ([format](profiles/README.md)) |
 | `evals/` | How to run an eval round (`README.md`) and the scripts' regression tests (`scripts.test.sh`) |

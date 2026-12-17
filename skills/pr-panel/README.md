@@ -77,13 +77,6 @@ and should-fix, and posts a follow-up that marks them fixed, still open or no lo
 still-open finding links to its earlier comment instead of being posted again, so only new findings
 get new inline comments. It doesn't reply in or resolve the old threads.
 
-## Repo profiles
-
-A profile at `profiles/private/<owner>-<repo>.md` gives the lanes what they can't discover in one
-repository, such as a mutation runner, files to link into the worktrees, and that repository's eval
-set. git ignores the folder because profiles name internal PRs and paths.
-[profiles/README.md](profiles/README.md) has the format.
-
 ## Tests
 
 ```bash
@@ -91,4 +84,5 @@ bash evals/scripts.test.sh
 ```
 
 It exercises every script with fixtures and a stand-in `gh`, and touches nothing else.
-[evals/README.md](evals/README.md) describes the eval round that measures the panel itself.
+[evals/README.md](evals/README.md) describes the eval round that measures the panel itself. A
+repository's eval cases go in `evals/private/`, which git ignores because they name internal PRs.
