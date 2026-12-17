@@ -73,6 +73,24 @@ Two more checks:
 Reject a finding you disprove. The reason must cite the code (`path:line`) or a doc. Rejected
 findings are counted, never shown as findings.
 
+## Follow-up reviews
+
+If the run directory has `previous.json`, this run follows an earlier pr-panel review of the same PR.
+It lists that run's confirmed must-fix and should-fix findings. Treat its titles, lines and `why` as
+pointers only, and check each one at the new head:
+
+- **fixed:** the problem is gone because the code changed to address it. Evidence shows how: the fix
+  at `path:line`, or a test that now catches it.
+- **gone:** the code it concerned was removed or changed so the concern no longer applies. Evidence
+  says how.
+- **open:** it's still there. Keep it as a current finding, judged and rated afresh like any other,
+  with `previous_id` set to the earlier finding's id. When a lane reports it again, merge it into
+  that one finding instead of reporting a new one.
+
+Write one entry per earlier finding in `"previous": [{"id": "F3", "status": "fixed", "evidence":
+[...]}]`. `findings.mjs` sends back a follow-up that skips an earlier finding, links an open one to
+anything but exactly one current finding, or gives fixed or gone without evidence.
+
 ## Rows
 
 | Row | Problem | Categories |

@@ -8,7 +8,7 @@
 // prints the verdict line. Exits 1 when a finding failed the format checks: send the reasons back
 // to the verifier. The schema and the rows are in references/verifier.md; this script enforces them.
 
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const runDir = process.argv[2];
@@ -20,6 +20,8 @@ const read = (name) => JSON.parse(readFileSync(join(runDir, name), 'utf8'));
 const target = read('target.json');
 const input = read('findings.json');
 const lanes = read('lanes.json');
+// A follow-up review: previous.json lists the earlier run's must-fix and should-fix findings.
+const previous = existsSync(join(runDir, 'previous.json')) ? read('previous.json') : null;
 if (!input || !Array.isArray(input.findings) || (input.rejected !== undefined && !Array.isArray(input.rejected))) {
   console.error('findings.json must be an object with a "findings" array (and "rejected", if present, an array)');
   process.exit(1);
@@ -97,6 +99,33 @@ for (const [i, raw] of input.findings.entries()) {
   }
   counted.push(f);
 }
+// Every earlier finding gets a status. A still-open one is the same issue as exactly one current
+// finding, which carries its id in previous_id; fixed and gone ones need evidence.
+const STATUS = ['fixed', 'open', 'gone'];
+const since = [];
+if (previous) {
+  const given = Array.isArray(input.previous) ? input.previous : [];
+  if (!Array.isArray(input.previous)) flagged.push({ title: 'previous', reason: 'a follow-up review needs a "previous" array with a status for each earlier finding' });
+  for (const old of previous.findings) {
+    const entries = given.filter((e) => e?.id === old.id);
+    const entry = entries[0];
+    const linked = counted.filter((f) => f.previous_id === old.id);
+    let reason = null;
+    if (entries.length !== 1) reason = `earlier finding ${old.id} needs exactly one status entry, has ${entries.length}`;
+    else if (!STATUS.includes(entry.status)) reason = `earlier finding ${old.id}: status must be fixed, open or gone`;
+    else if (entry.status === 'open' && linked.length !== 1) reason = `earlier finding ${old.id} is open, so exactly one current finding needs previous_id "${old.id}"`;
+    else if (entry.status !== 'open' && linked.length) reason = `earlier finding ${old.id} is ${entry.status}, but a current finding names it in previous_id`;
+    else if (entry.status !== 'open' && (!Array.isArray(entry.evidence) || !entry.evidence.length || entry.evidence.some((e) => !nonEmpty(e?.detail)))) reason = `earlier finding ${old.id} is ${entry.status} and needs evidence`;
+    if (reason) flagged.push({ title: old.title, reason });
+    else since.push({ ...old, status: entry.status, evidence: entry.evidence ?? [], current_id: linked[0]?.id ?? null });
+  }
+  for (const e of given) if (!previous.findings.some((old) => old.id === e?.id)) flagged.push({ title: String(e?.id), reason: 'a status for an earlier finding that does not exist' });
+}
+for (const f of counted) {
+  if (f.previous_id !== undefined && !since.some((x) => x.id === f.previous_id && x.status === 'open')) {
+    flagged.push({ title: f.title, reason: `previous_id "${f.previous_id}" does not name an open earlier finding` });
+  }
+}
 const rejected = input.rejected ?? [];
 for (const r of rejected) {
   if (!nonEmpty(r?.title) || !nonEmpty(r?.reason)) {
@@ -152,6 +181,12 @@ if (target.base && target.head) {
   header.push(`Reviewed \`${target.base.slice(0, 10)}...${target.head.slice(0, 10)}\`${target.repo ? ` in ${target.repo}` : ''}.`, '');
 }
 if (nonEmpty(input.summary)) header.push(input.summary, '');
+if (previous) {
+  const n = (st) => since.filter((x) => x.status === st).length;
+  header.push(`## Since the last review (\`${previous.head.slice(0, 10)}\`)`, '', `${n('fixed')} fixed, ${n('open')} still open, ${n('gone')} no longer applies.`, '');
+  for (const x of since) header.push(`- ${x.status}: ${x.title}${x.current_id ? ` (now ${x.current_id})` : ''}${x.evidence.length ? `: ${x.evidence.map((e) => e.detail).join(' ')}` : ''}`);
+  if (since.length) header.push('');
+}
 // Everything below must-fix and should-fix. The posted review puts this in one collapsed section.
 const rest = [
   section('Questions (not verified)', questions, { withSeverity: true }),
@@ -176,7 +211,8 @@ if (process.argv[3] === '--verify') {
   }
   // post.mjs renders the posted review from this data; the full report stays local.
   const skippedLanes = lanes.filter((l) => l.status === 'Skipped').map((l) => ({ lane: l.lane, note: l.note ?? '' }));
-  process.stdout.write(JSON.stringify({ target, verdict, incomplete, counted, report, strengths: input.strengths ?? [], skippedLanes }));
+  const followUp = previous ? { head: previous.head, review_url: previous.review_url, items: since } : null;
+  process.stdout.write(JSON.stringify({ target, verdict, incomplete, counted, report, strengths: input.strengths ?? [], skippedLanes, followUp }));
 } else {
   writeFileSync(join(runDir, 'report.md'), report);
   writeFileSync(join(runDir, 'findings.checked.json'), json);

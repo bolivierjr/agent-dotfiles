@@ -271,6 +271,7 @@ body() { if [ "$input" = "-" ]; then cat; else cat "$input"; fi; }
 case "$method $ep" in
   "GET repos/o/r/pulls/1") cat "$FAKE/live" ;;
   "POST repos/o/r/pulls/1/reviews") body > "$FAKE/sent"; echo '{"html_url":"fixture"}' ;;
+  "GET repos/o/r/pulls/1/reviews") echo "[$(cat "$FAKE/reviews" 2>/dev/null || echo '[]')]" ;;
   "GET repos/o/r/pulls/1/reviews/77") if [ -n "$FLAKY_500" ] && [ -e "$FAKE/put" ]; then cat "$FAKE/put"; else cat "$FAKE/review"; fi ;;
   # Like the real API: the per-review list has no line; the PR-level list (slurped pages) does.
   "GET repos/o/r/pulls/1/reviews/77/comments") python3 -c "import json,sys;print(json.dumps([dict(c,line=None,original_line=None,side=None) for c in json.load(open(sys.argv[1]))]))" "$FAKE/rcomments" ;;
@@ -355,6 +356,73 @@ python3 -c "import json;r=json.load(open('$T/review.ok'));r['commit_id']='0'*40;
 check "edit: refuses a review on another commit" 'edit_case stale refused "$T/review.stale" "$T/rcomments.full" --send && grep -q "not the reviewed" "$P/out"'
 python3 -c "import json;r=json.load(open('$T/review.ok'));r['body']='LGTM';json.dump(r,open('$T/review.human','w'))"
 check "edit: refuses a review that isn't pr-panel's" 'edit_case human refused "$T/review.human" "$T/rcomments.full" --send && grep -q "is not a pr-panel review" "$P/out"'
+# ---------- follow-up reviews ----------
+# previous.mjs: sibling runs of the same PR in the cache folder; the posted review picks the one.
+FC="$T/cache/o/r"; mkdir -p "$FC/run.old" "$FC/run.older" "$FC/run.other" "$FC/run.cur"
+python3 - "$FC" "$HH" "$B" <<'EOF2'
+import json,sys,os,time
+FC,HH,B=sys.argv[1:]
+t=lambda pr,head:dict(repo='o/r',pr=pr,base=B,head=head,title='t',root='/x')
+mk=lambda i,sev,conf:dict(id=i,title=i+'-title',file='plus.txt',line=2,severity=sev,confidence=conf,why='w')
+for d,pr,head in [('run.old',1,HH),('run.older',1,'a'*40),('run.other',2,HH),('run.cur',1,'b'*40)]:
+    json.dump(t(pr,head),open(f'{FC}/{d}/target.json','w'))
+for d in ['run.old','run.older','run.other']:
+    json.dump(dict(counted=[mk('F1','must-fix','confirmed'),mk('F2','should-fix','confirmed'),mk('F3','nit','confirmed'),mk('F4','should-fix','plausible')]),open(f'{FC}/{d}/findings.checked.json','w'))
+os.utime(f'{FC}/run.older/findings.checked.json',(time.time()+60,time.time()+60))
+EOF2
+printf '[{"id":77,"body":"<!-- pr-panel -->\\nold","commit_id":"%s","submitted_at":"2026-12-17T10:00:00Z","html_url":"https://x/review77"}]' "$HH" > "$T/reviews"
+printf '[{"id":5,"pull_request_review_id":77,"body":"<!-- pr-panel: F1 -->\\nx","html_url":"https://x/c1"},{"id":6,"pull_request_review_id":76,"body":"<!-- pr-panel: F2 -->\\nx","html_url":"https://x/wrong"}]' > "$T/rcomments"
+prev() { python3 -c "import json,sys;p=json.load(open('$FC/run.cur/previous.json'));print($1)"; }
+node "$SK/previous.mjs" "$FC/run.cur" > "$T/prev.out" 2>&1
+check "previous: picks the run whose head is the posted review's commit" '[ "$(prev "p[\"head\"]")" = "$HH" ] && [ "$(prev "p[\"review_id\"]")" = 77 ]'
+check "previous: keeps only confirmed must-fix and should-fix" '[ "$(prev "[f[\"id\"] for f in p[\"findings\"]]")" = "['"'"'F1'"'"', '"'"'F2'"'"']" ]'
+check "previous: links findings to that review's comments only" '[ "$(prev "[f[\"url\"] for f in p[\"findings\"]]")" = "['"'"'https://x/c1'"'"', '"'"'https://x/review77'"'"']" ]'
+check "previous: a finding with no inline comment links to the review" '[ "$(prev "[f[\"link\"] for f in p[\"findings\"]]")" = "['"'"'comment'"'"', '"'"'review'"'"']" ]'
+rm -f "$T/reviews" "$FC/run.cur/previous.json"; node "$SK/previous.mjs" "$FC/run.cur" > "$T/prev.out" 2>&1
+check "previous: with nothing posted, takes the latest earlier run" '[ "$(prev "p[\"head\"]")" = "$(printf a%.0s $(seq 40))" ] && [ "$(prev "p[\"review_id\"]")" = None ]'
+printf '[{"id":78,"body":"<!-- pr-panel -->","commit_id":"%s","submitted_at":"2026-12-17T11:00:00Z","html_url":"u"}]' "$(printf c%.0s $(seq 40))" > "$T/reviews"
+rm -f "$FC/run.cur/previous.json"; node "$SK/previous.mjs" "$FC/run.cur" > "$T/prev.out" 2>&1
+check "previous: no run matching the posted review means a first review" '[ ! -e "$FC/run.cur/previous.json" ] && grep -q "treating this as a first review" "$T/prev.out"'
+rm -f "$T/reviews"
+
+# findings.mjs: every earlier finding needs a status, and open ones link to one current finding.
+P4="$T/post4"; mkdir -p "$P4"; cp "$P/target.json" "$P/lanes.json" "$P4/"
+printf '{"head":"%s","review_url":"https://x/review77","findings":[{"id":"F1","severity":"must-fix","title":"old-fixed-title","url":"https://x/c1","link":"comment"},{"id":"F2","severity":"should-fix","title":"old-open-title","url":"https://x/review77","link":"review"},{"id":"F9","severity":"should-fix","title":"old-gone-title","url":null,"link":null}]}' "$(printf d%.0s $(seq 40))" > "$P4/previous.json"
+follow() { # findings json for P4; prints exit code
+  printf '%s' "$1" > "$P4/findings.json"; node "$SK/findings.mjs" "$P4" > "$P4/out" 2>&1; echo $?; }
+EV='[{"kind":"trace","detail":"plus.txt:2"}]'
+NEWF='{"id":"A","title":"new-title","why":"w","file":"plus.txt","line":2,"row":"R1","category":"correctness","confidence":"confirmed","harm":"h","intent":"i","evidence":'"$EV"'}'
+OPENF='{"id":"B","previous_id":"F2","title":"still-title","why":"still-why","file":"plus.txt","line":5,"row":"R6","category":"docs","confidence":"confirmed","evidence":'"$EV"'}'
+GOOD='{"findings":['"$NEWF,$OPENF"'],"previous":[{"id":"F1","status":"fixed","evidence":'"$EV"'},{"id":"F2","status":"open"},{"id":"F9","status":"gone","evidence":'"$EV"'}]}'
+check "follow-up: statuses for every earlier finding pass" '[ "$(follow "$GOOD")" = 0 ] && grep -q "Since the last review" "$P4/report.md"'
+MISSING='{"findings":['"$NEWF,$OPENF"'],"previous":[{"id":"F1","status":"fixed","evidence":'"$EV"'},{"id":"F2","status":"open"}]}'
+NOLINK='{"findings":['"$NEWF"'],"previous":[{"id":"F1","status":"fixed","evidence":'"$EV"'},{"id":"F2","status":"open"},{"id":"F9","status":"gone","evidence":'"$EV"'}]}'
+NOEV='{"findings":['"$NEWF,$OPENF"'],"previous":[{"id":"F1","status":"fixed"},{"id":"F2","status":"open"},{"id":"F9","status":"gone","evidence":'"$EV"'}]}'
+BADLINK='{"findings":['"$NEWF,$OPENF"'],"previous":[{"id":"F1","status":"fixed","evidence":'"$EV"'},{"id":"F2","status":"fixed","evidence":'"$EV"'},{"id":"F9","status":"gone","evidence":'"$EV"'}]}'
+check "follow-up: a missing status is sent back" '[ "$(follow "$MISSING")" = 1 ]'
+check "follow-up: open without a linked current finding is sent back" '[ "$(follow "$NOLINK")" = 1 ]'
+check "follow-up: fixed without evidence is sent back" '[ "$(follow "$NOEV")" = 1 ]'
+check "follow-up: previous_id naming a fixed finding is sent back" '[ "$(follow "$BADLINK")" = 1 ]'
+
+# post.mjs: only new findings go inline; still-open ones link to their earlier comment.
+follow "$GOOD" >/dev/null; node "$SK/post.mjs" "$P4" > "$P4/out" 2>&1
+fl() { python3 - "$P4/review-payload.json" "$1" "$(printf d%.0s $(seq 10))" <<'EOF2'
+import json,sys
+p=json.load(open(sys.argv[1])); b=p['body']; case=sys.argv[2]; h=sys.argv[3]
+ids=[c['body'].split('pr-panel: ')[1].split(' ')[0] for c in p['comments']]
+res=b.find('### ✅ Resolved since the last review'); still=b.find('### Still open from the last review')
+ok={'inline':ids==['A'],
+    'summary':f'Since the last review (`{h}`): ✅ 1 fixed · 1 no longer applies · 1 still open · 1 new' in b,
+    'resolved':res>=0 and 'old-fixed-title ([earlier comment](https://x/c1))' in b[res:] and 'old-gone-title: no longer applies' in b[res:],
+    'still':still>=0 and 'still-title · [earlier review](https://x/review77)' in b[still:] and 'still-why' in b[still:] and b.count('still-title')==1}[case]
+sys.exit(0 if ok else 1)
+EOF2
+}
+check "follow-up post: only new findings go inline" 'fl inline'
+check "follow-up post: the summary line counts fixed, gone, open and new" 'fl summary'
+check "follow-up post: resolved findings are listed with their earlier comments" 'fl resolved'
+check "follow-up post: a still-open finding links its earlier comment and isn't reposted" 'fl still'
+
 echo '{"findings":[{"row":"R1","category":"docs","title":"invalid","confidence":"confirmed"}]}' > "$P/findings.json"
 node "$SK/findings.mjs" "$P" >/dev/null 2>&1
 refused "flagged finding"

@@ -8,8 +8,8 @@ Use only a validated report for a PR. A branch with a different tip or a range s
 
 1. Check for an earlier pr-panel review on the PR:
    `gh api --paginate repos/<repo>/pulls/<pr>/reviews --jq '.[] | select(.body | startswith("<!-- pr-panel -->")) | .html_url'`.
-   If there is one, say so and ask before posting another. There is no cross-run dedup, so every
-   comment would be posted again.
+   If there is one and this run is a follow-up to it (`previous.json` names that review), post the
+   follow-up. Otherwise say so and ask before posting another, since its comments would be repeated.
 2. Dry run: `node <skill>/scripts/post.mjs <run_dir>`. It reruns validation in memory,
    refuses flagged findings or stale inputs and output, and refuses a review that cites run files
    (`lane-*.md`, `mutants*.json`, `findings*.json`, `verifier-repro/`) or the run directory, since PR
@@ -38,6 +38,12 @@ What goes where:
 - **Review body, one collapsed section** labelled with what it holds (for example "1 question · 2
   nitpicks · 2 pre-existing · strengths"): questions (plausible findings, labelled `question (possible
   <severity>)` with what's unsettled), nits, pre-existing findings and strengths.
+
+In a follow-up, the header adds a "Since the last review" line (fixed, no longer applies, still
+open, new), the body lists resolved findings with links to their earlier comments, and a still-open
+finding that already has a posted comment is listed under "Still open from the last review" with a
+link to it, never posted again. Only new findings get new inline comments. Nothing replies in, or
+resolves, the earlier threads.
 
 Findings in the body use the inline comments' form: label, title and location, failure scenario,
 evidence and fix. Rows, harm, intent checks, the summary, rejected findings and the lanes table stay

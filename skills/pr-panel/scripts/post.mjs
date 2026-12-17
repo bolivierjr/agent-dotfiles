@@ -129,8 +129,14 @@ function entry(f, label, withLocation) {
 }
 const comments = [];
 const bodyOnly = [];
+// A follow-up links a still-open finding to its earlier comment instead of posting it again.
+const followUp = checked.followUp;
+const earlierUrl = new Map((followUp?.items ?? []).filter((x) => x.status === 'open' && x.url).map((x) => [x.current_id, x.url]));
+const earlierText = (x) => `earlier ${x.link === 'review' ? 'review' : 'comment'}`;
+const earlierOf = new Map((followUp?.items ?? []).map((x) => [x.current_id, x]));
+const linked = checked.counted.filter((f) => f.confidence === 'confirmed' && LABEL[f.severity] && earlierUrl.has(f.id));
 for (const f of checked.counted) {
-  if (f.confidence !== 'confirmed' || !LABEL[f.severity]) continue;
+  if (f.confidence !== 'confirmed' || !LABEL[f.severity] || earlierUrl.has(f.id)) continue;
   if (!f.file || !Number.isInteger(f.line) || !anchorable.get(f.file)?.has(f.line)) {
     bodyOnly.push(f);
     continue;
@@ -152,7 +158,9 @@ for (const sev of ['must-fix', 'should-fix']) {
   const all = confirmedOf(sev);
   if (!all.length) continue;
   const below = bodyOnly.filter((f) => f.severity === sev).length;
-  const where = [all.length - below && `${all.length - below} inline`, below && `${below} below`].filter(Boolean).join(', ');
+  const earlier = linked.filter((f) => f.severity === sev).length;
+  const inline = all.length - below - earlier;
+  const where = [inline && `${inline} inline`, below && `${below} below`, earlier && `${earlier} from the last review`].filter(Boolean).join(', ');
   counts.push(`${all.length} ${sev} (${where})`);
 }
 const more = [questions.length && plural(questions.length, 'question'), nits.length && plural(nits.length, 'nit'),
@@ -164,6 +172,12 @@ const header = [
   `${{ 'needs work': '🔴', 'ship with fixes': '🟡', ship: '🟢' }[checked.verdict] ?? ''} **pr-panel review: ${checked.verdict}**${counts.length ? ` · ${counts.join(' · ')}` : ''}`,
   '',
   `Reviewed at \`${short(target.head)}\`.${checked.incomplete ? ' Incomplete: code-review did not run.' : ''}`,
+  ...(followUp ? ['', (() => {
+    const n = (st) => followUp.items.filter((x) => x.status === st).length;
+    const fresh = checked.counted.filter((f) => f.confidence === 'confirmed' && LABEL[f.severity] && !f.previous_id).length;
+    const parts = [n('fixed') && `✅ ${n('fixed')} fixed`, n('gone') && `${n('gone')} no longer applies`, n('open') && `${n('open')} still open`, `${fresh} new`];
+    return `Since the last review (\`${short(followUp.head)}\`): ${parts.filter(Boolean).join(' · ')}`;
+  })()] : []),
 ];
 for (const l of checked.skippedLanes ?? []) header.push(`Not run: ${l.lane}${l.note ? ` (${l.note.replace(/\s+/g, ' ')})` : ''}.`);
 
@@ -182,7 +196,14 @@ if ((checked.strengths ?? []).length) moreParts.push(`#### ✅ Strengths\n\n${ch
 const moreLabel = [questions.length && `❓ ${plural(questions.length, 'question')}`, nits.length && `🔵 ${plural(nits.length, 'nitpick')}`,
   preExisting.length && `⚪ ${preExisting.length} pre-existing`, (checked.strengths ?? []).length && '✅ strengths'].filter(Boolean).join(' · ');
 const moreBody = moreParts.length ? `<details><summary><b>${moreLabel}</b></summary>\n\n${moreParts.join('\n')}\n</details>\n` : '';
-let body = [header.join('\n'), unattached, moreBody].filter(Boolean).join('\n\n');
+const done = (followUp?.items ?? []).filter((x) => x.status !== 'open');
+const resolved = done.length
+  ? `### ✅ Resolved since the last review\n\n${done.map((x) => `- ${x.title}${x.url ? ` ([${earlierText(x)}](${x.url}))` : ''}${x.status === 'gone' ? ': no longer applies' : ''}`).join('\n')}`
+  : '';
+const stillOpen = linked.length
+  ? `### Still open from the last review\n\n${linked.map((f) => `**${LABEL[f.severity]}:** ${f.title} · [${earlierText(earlierOf.get(f.id))}](${earlierUrl.get(f.id)})\n\n${f.why}\n`).join('\n')}`
+  : '';
+let body = [header.join('\n'), resolved, stillOpen, unattached, moreBody].filter(Boolean).join('\n\n');
 const LIMIT = 60000;
 if (body.length > LIMIT) body = `${body.slice(0, LIMIT)}\n\n_Review cut at ${LIMIT} characters; the full report is local._`;
 const payload = { commit_id: target.head, event: 'COMMENT', body, comments };
