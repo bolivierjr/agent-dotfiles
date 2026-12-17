@@ -220,6 +220,28 @@ check "post: a must-fix or should-fix off the diff is visible in the body" 'layo
 check "post: nits, questions, pre-existing and rejected are collapsed" 'layout collapsed'
 check "post: body starts with title and verdict" 'layout header'
 
+# A posted review must not cite run files or the run directory, which PR readers can't open. The
+# finding sits off the diff so its evidence is published in the body; inline comments carry no evidence.
+P3="$T/post3"; mkdir -p "$P3"; cp "$P/target.json" "$P3/"
+leak_case() { # name, evidence detail, lane note
+  printf '[{"lane":"code-review","status":"Ran","note":"%s"}]' "$3" > "$P3/lanes.json"
+  python3 - "$P3" "$2" <<'EOF2'
+import json,sys
+ev=[dict(kind='mutant',detail=sys.argv[2])]
+f=[dict(id='MF',title='mustfix-title',file='plus.txt',line=40,row='R1',category='correctness',confidence='confirmed',harm='h',intent='i',evidence=ev)]
+json.dump({"findings":f},open(sys.argv[1]+'/findings.json','w'))
+EOF2
+  rm -f "$P3/review-payload.json"
+  node "$SK/findings.mjs" "$P3" >/dev/null 2>&1
+  node "$SK/post.mjs" "$P3" > "$P3/out" 2>&1; code=$?
+}
+leak_case x 'k1 SURVIVED: mutants.json.results.json' 'ok'
+check "post: evidence naming a run file is refused" '[ $code -ne 0 ] && grep -q "mutants.json.results.json" "$P3/out" && [ ! -e "$P3/review-payload.json" ]'
+leak_case x 'a mutant dropping plus.txt:2 passed all 3 tests' "see $P3/lane-spec.md"
+check "post: a lane note with the run directory is refused" '[ $code -ne 0 ] && [ ! -e "$P3/review-payload.json" ]'
+leak_case x 'a mutant dropping plus.txt:2 passed all 3 tests' 'xhigh, 1 finding'
+check "post: self-contained evidence passes" '[ $code -eq 0 ] && [ -e "$P3/review-payload.json" ]'
+
 mkdir "$T/bin"
 cat > "$T/bin/gh" <<'EOF'
 #!/bin/bash

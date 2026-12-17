@@ -11,8 +11,12 @@ Use only a validated report for a PR. A branch with a different tip or a range s
    If there is one, say so and ask before posting another. There is no cross-run dedup, so every
    comment would be posted again.
 2. Dry run: `node <skill>/scripts/post.mjs <run_dir>`. It reruns validation in memory,
-   refuses flagged findings or stale inputs and output, then writes `review-payload.json` and prints
-   the inline comments it would post.
+   refuses flagged findings or stale inputs and output, and refuses a review that cites run files
+   (`lane-*.md`, `mutants*.json`, `findings*.json`, `verifier-repro/`) or the run directory, since PR
+   readers can't open them. For that refusal, send the named findings back to the verifier to reword
+   with repo `path:line`, commands and results, fix any lane notes in `lanes.json` yourself, and rerun
+   `findings.mjs`. Otherwise it writes `review-payload.json` and prints the inline comments it would
+   post.
 3. Post: `node <skill>/scripts/post.mjs <run_dir> --send`. It repeats validation, fetches the current
    PR and checks repo, number, head and merge base. A mismatch or unavailable commit stops the
    post. If the base tip moved, fetch the target remote to check the merge base again. If the diff

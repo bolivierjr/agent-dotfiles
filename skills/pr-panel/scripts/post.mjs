@@ -11,7 +11,7 @@
 // GitHub refuses the whole review (422) when one comment's line is not in the diff.
 
 import { writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 
 const runDir = process.argv[2];
@@ -132,6 +132,23 @@ let body = [post.header, unattached, restBody].filter(Boolean).join('\n');
 const LIMIT = 60000;
 if (body.length > LIMIT) body = `${body.slice(0, LIMIT)}\n\n_Review cut at ${LIMIT} characters; the full report is local._`;
 const payload = { commit_id: target.head, event: 'COMMENT', body, comments };
+
+// A posted review is read on GitHub, where nobody can open the run directory. Refuse any payload that
+// cites a run file or the run directory itself; the verifier rewords the evidence instead.
+const RUN_FILE = /\b(?:lane-[\w-]+\.md|mutants[\w.-]*\.(?:json|log|txt)|findings(?:\.checked|\.partial)?\.json|target\.json|lanes\.json|review-payload\.json|pr-body\.md|changed-files\.txt|e2e-recovery\.md|code-review\.(?:start|end)|verifier-repro\/)|\.cache\/pr-panel\//g;
+const runPath = resolve(runDir);
+const cited = (text) => [...new Set([...(text.match(RUN_FILE) ?? []), ...(text.includes(runPath) ? [runPath] : [])])];
+const leaks = [
+  ...cited(body).map((name) => `review body: ${name}`),
+  ...comments.flatMap((c) => cited(c.body).map((name) => `${c.path}:${c.line}: ${name}`)),
+];
+if (leaks.length) {
+  console.error('The review cites local run files that PR readers cannot open. Nothing written or posted.');
+  for (const leak of leaks) console.error(`  ${leak}`);
+  console.error('Have the verifier reword those findings to cite repo path:line, commands and results; fix lane notes in lanes.json yourself; then rerun findings.mjs.');
+  process.exit(1);
+}
+
 const payloadPath = join(runDir, 'review-payload.json');
 const serialized = JSON.stringify(payload, null, 2);
 writeFileSync(payloadPath, serialized);

@@ -1,6 +1,8 @@
 ---
 name: pr-panel
-description: "Review a committed GitHub PR, branch or commit range with a verified panel in Claude Code or Codex. Use for pr-panel, panel reviews, or checking what a spec-driven build or the repo's own test tooling missed. Combines Claude Code’s headless code-review with conventions, spec and decisions, docs, simplicity and mutation reviews. Reports locally and posts only on request. Excludes uncommitted changes, fixes and quick single-pass reviews."
+description: "Reviews a committed GitHub PR, branch or commit range with a panel of review lanes and one verifier that confirms every finding, then reports locally and posts a review only on request. Use for a pr-panel or panel review, or a verified review deeper than a single code-review pass. Not for uncommitted changes, fixing findings or quick reviews."
+argument-hint: "[PR | branch | base...head] [--comment] [--no-mutate] [--e2e] [--level <level>]"
+disable-model-invocation: true
 ---
 
 # pr-panel
@@ -68,7 +70,8 @@ In Claude Code use `/pr-panel`. In Codex use `$pr-panel` with the same arguments
    - For eligible `--e2e` runs, ask which non-production, non-packaging environment the user
      authorizes before launch. Pass it only to mutation. Follow the [recovery steps](references/mutation.md).
    - Agents inherit the session's model. Don't use a smaller model for a lane or the verifier.
-4. **Wait** for every lane. Record statuses and brief replies in `lanes.json`. Leave the lane files
+4. **Wait** for every lane. Record statuses and brief replies in `lanes.json`; a posted review
+   shows these notes, so name no run files in them. Leave the lane files
    for the verifier to read. Follow [cleanup](references/setup.md#cleanup) to check mutation recovery
    before verification and again after it.
 5. **Verify.** Give one fresh agent [verifier](references/verifier.md), the role permissions below,

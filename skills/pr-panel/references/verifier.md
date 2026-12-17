@@ -125,6 +125,11 @@ severity from the row, so don't write one.
 ```
 
 Leave out `target`: the scripts read `target.json`. `evidence` is always an array of objects with
-`kind` (one of `trace`, `command`, `mutant`, `doc`) and nonempty `detail`. `line` is a line on the head side, or `null` for a finding
+`kind` (one of `trace`, `command`, `mutant`, `doc`) and nonempty `detail`. Everything you write
+may be posted to the PR, where nobody can open the run directory. So every `detail`, and every other
+field, must stand on its own: cite repo `path:line`, the command and its result, or the mutant and
+its verdict (for example "a mutant dropping `Modal.ts:405` passed all 43 related Vitest files"). Never
+name run files (`lane-*.md`, `mutants*.json`, `findings*.json`, `verifier-repro/`) or the run
+directory's path; `post.mjs` refuses a review that does. `line` is a line on the head side, or `null` for a finding
 with no single line. The script computes the verdict, so write none, and don't soften a finding to
 change it. If the script sends findings back to you, fix only the ones it names.
