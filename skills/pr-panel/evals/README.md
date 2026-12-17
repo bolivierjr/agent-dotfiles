@@ -27,7 +27,7 @@ single-use abstraction (R7) and a cleanup item (R7). Each should land in its row
 ## Record for each round
 
 Host and model, Claude CLI version, skill revision and, per case, pass or fail, the verdict, the time
-and cost, and every confirmed finding the answer key doesn't explain. Count each of those as a false
+and every confirmed finding the answer key doesn't explain. Count each of those as a false
 positive until a check shows otherwise.
 
 ## Local checks across hosts

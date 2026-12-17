@@ -52,6 +52,6 @@ Record the lane in `lanes.json`:
 
 ## Known behaviour (Claude Code 2.1.350, 2026-12-16)
 
-At `xhigh`, a 15-file PR took about 10 minutes and $3.90. It ran one forked agent, with all its
+At `xhigh`, a 15-file PR took about 10 minutes. It ran one forked agent, with all its
 angles worked inside it and no subagents. It read the target with `git show <sha>:<path>`. If a
 Claude Code upgrade changes this, re-check it on a small PR before trusting a run.

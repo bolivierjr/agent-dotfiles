@@ -106,7 +106,7 @@ anything but exactly one current finding, or gives fixed or gone without evidenc
 
 **R1 or R6 for a correctness issue.** Real harm makes it R1: data saved or sent wrong, an action
 taken wrongly or harmfully, an access or security gap, a crash or a stuck flow, or a wrong display
-that persists, or that a person would plausibly act on to their cost (a stale balance or status
+that persists, or that a person would plausibly act on to their cost (a stale status or due date
 someone decides on). A wrong display that is temporary, corrects itself on the next refresh or
 interaction, and leads to no harmful action is R6, even though the user can see it. Say which in
 `harm`.
