@@ -142,6 +142,23 @@ function earlierLinkOf(f) {
   return x?.url && !linked.some((l) => l.id === f.id) ? `[${earlierText(x)}](${x.url})` : '';
 }
 const linked = checked.counted.filter((f) => f.confidence === 'confirmed' && LABEL[f.severity] && earlierUrl.has(f.id));
+
+// The receipt the next follow-up reads: the review this run posted, and a snapshot of the findings it
+// tracks (confirmed must-fix and should-fix, plus any still-open earlier finding that has a thread,
+// whatever it's rated now), so later changes to the run's files can't change what a follow-up links.
+function writeReceipt(reviewId) {
+  const findings = checked.counted
+    .filter((f) => (f.confidence === 'confirmed' && LABEL[f.severity]) || (f.previous_id && earlierOf.get(f.id)?.url))
+    .map((f) => {
+      const x = earlierOf.get(f.id);
+      return { id: f.id, severity: f.severity, confidence: f.confidence, title: f.title, file: f.file ?? null, line: f.line ?? null, why: f.why ?? '', carried_url: x?.link === 'comment' ? x.url : null };
+    });
+  try {
+    writeFileSync(join(runDir, 'posted.json'), JSON.stringify({ review_id: reviewId, head: target.head, posted_at: new Date().toISOString(), findings }, null, 2));
+  } catch (e) {
+    console.error(`warning: the review is on GitHub, but posted.json couldn't be written (${e.message}). Don't post it again. The next follow-up will treat this PR as a first review.`);
+  }
+}
 for (const f of checked.counted) {
   if (f.confidence !== 'confirmed' || !LABEL[f.severity] || earlierUrl.has(f.id)) continue;
   if (!f.file || !Number.isInteger(f.line) || !anchorable.get(f.file)?.has(f.line)) {
@@ -249,6 +266,7 @@ if (editId) {
     .flat().filter((c) => c.pull_request_review_id === Number(editId));
   const problems = [];
   if (!isPanelReview(review.body)) problems.push(`review ${editId} is not a pr-panel review`);
+  if (review.state === 'PENDING' || !review.submitted_at) problems.push(`review ${editId} is not submitted`);
   if (review.commit_id !== target.head) problems.push(`review ${editId} was posted on ${String(review.commit_id).slice(0, 10)}, not the reviewed ${target.head.slice(0, 10)}`);
   // Every posted comment must carry one unique marker, or the matching below could miss or merge some.
   const postedIds = posted.map((c) => markerOf(c.body));
@@ -306,8 +324,8 @@ if (editId) {
       write(`repos/${target.repo}/pulls/comments/${e.id}`, 'PATCH', e.body);
       done.push(`comment ${e.id}`);
     }
-    writeFileSync(join(runDir, 'posted.json'), JSON.stringify({ review_id: Number(editId), head: target.head }, null, 2));
     console.log(`edited: https://github.com/${target.repo}/pull/${target.pr}#pullrequestreview-${editId} (${done.join(', ')})`);
+    writeReceipt(Number(editId));
     process.exit(0);
   } catch (e) {
     console.error(`Edit stopped partway. Changed so far: ${done.join(', ') || 'nothing'}. Rerun the same command to finish.`);
@@ -325,5 +343,5 @@ if (base !== target.base) {
   process.exit(1);
 }
 const res = JSON.parse(gh([`${endpoint}/reviews`, '--method', 'POST', '--input', '-'], serialized));
-writeFileSync(join(runDir, 'posted.json'), JSON.stringify({ review_id: res.id ?? null, head: target.head }, null, 2));
 console.log(`posted: ${res.html_url}`);
+writeReceipt(res.id ?? null);

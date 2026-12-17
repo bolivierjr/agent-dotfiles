@@ -11,7 +11,9 @@ those paths from your reply.
 
 Use the first source that exists:
 
-1. **A committed spec.** `specs/<feature>.md` at the PR head, where `<feature>` comes from the
+1. **A committed spec.** First check whether the repo's CLAUDE.md, AGENTS.md or spec tooling config
+   (a `spec-workflow.yaml`, say) says where specs and decision logs live, and use that. Otherwise
+   `specs/<feature>.md` at the PR head, where `<feature>` comes from the
    branch name (strip a prefix such as `feature/`), or is the one spec the diff adds or changes. Its
    decision log is `specs/<feature>-decision-log.md`.
 2. **A linked ticket.** A Linear, Jira or GitHub issue named in the PR body or the branch. Read it

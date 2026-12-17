@@ -72,10 +72,11 @@ details.
 
 ## Follow-up reviews
 
-Run `/pr-panel <PR>` again after new commits. It finds the earlier run, checks each earlier must-fix
-and should-fix, and posts a follow-up that marks them fixed, still open or no longer applying. A
-still-open finding links to its earlier comment instead of being posted again, so only new findings
-get new inline comments. It doesn't reply in or resolve the old threads.
+Run `/pr-panel <PR>` again after new commits (add `--comment` to post it). It finds the earlier run,
+checks each earlier must-fix and should-fix, and reports them fixed, still open or no longer applying.
+When posted, a still-open finding links to its earlier comment instead of being posted again, so only
+new findings get new inline comments. It doesn't reply in or resolve the old threads. If the earlier
+review was never posted, there's no thread to link, so still-open findings are posted as usual.
 
 ## Tests
 

@@ -216,7 +216,7 @@ ok={'inline':ids==['MF','SF'],
     'groups':(lambda r: r.index('#### ❓ Questions (1)') < r.index('**❓ question (possible must-fix):** question-title') < r.index('#### 🔵 Nitpicks (1)') < r.index('**🔵 nitpick:** nit-title') < r.index('#### ⚪ Pre-existing (1)') < r.index('**⚪ note (pre-existing):** pre-title'))(b[rest:]),
     'dot':b.splitlines()[1].startswith('🔴 **pr-panel review: needs work**'),
     'inline-fold':all((lambda o: v.index('why-text') < o and 'plus.txt:2' in v[o:v.index('</details>', o)] and 'plus.txt:2' not in v[:o])(v.index('<details><summary>Evidence</summary>')) for v in by.values()),
-    'body-fold':(lambda i: b.index('why-text', i) < b.index('<details><summary>Evidence</summary>', i) and 'plus.txt:2' not in b[i:b.index('<details><summary>Evidence</summary>', i)])(b.index('offdiff-title')),
+    'body-fold':(lambda i: (lambda o: b.index('why-text', i) < o and 'plus.txt:2' not in b[i:o] and 'plus.txt:2' in b[o:b.index('</details>', o)])(b.index('<details><summary>Evidence</summary>', i)))(b.index('offdiff-title')),
     'offdiff':'### Not on a changed line' in b and b.index('offdiff-title')<rest,
     'collapsed':all(b.index(t)>rest for t in ['nit-title','question-title','pre-title']),
     'local-only':all(t not in b for t in ['rejected-title','| Lane |','R1 ','Intent check']),
@@ -274,7 +274,7 @@ done
 body() { if [ "$input" = "-" ]; then cat; else cat "$input"; fi; }
 case "$method $ep" in
   "GET repos/o/r/pulls/1") cat "$FAKE/live" ;;
-  "POST repos/o/r/pulls/1/reviews") body > "$FAKE/sent"; echo '{"html_url":"fixture"}' ;;
+  "POST repos/o/r/pulls/1/reviews") body > "$FAKE/sent"; echo '{"id":91,"html_url":"fixture"}' ;;
   "GET repos/o/r/pulls/1/reviews") echo "[$(cat "$FAKE/reviews" 2>/dev/null || echo '[]')]" ;;
   "GET repos/o/r/pulls/1/reviews/77") if [ -n "$FLAKY_500" ] && [ -e "$FAKE/put" ]; then cat "$FAKE/put"; else cat "$FAKE/review"; fi ;;
   # Like the real API: the per-review list has no line; the PR-level list (slurped pages) does.
@@ -305,6 +305,11 @@ live o/r "$B" "$HH"
 rm -f "$T/sent"
 node "$SK/post.mjs" "$P" --send > "$P/out" 2>&1
 check "post: matching target sends preview to fake gh" '[ $? -eq 0 ] && cmp "$T/sent" "$P/review-payload.json"'
+check "post: the receipt records the review id and a snapshot of what was posted" 'python3 -c "import json;r=json.load(open(\"$P/posted.json\"));assert r[\"review_id\"]==91 and r[\"head\"]==\"$HH\" and len(r[\"findings\"])==10 and r[\"posted_at\"]"'
+cp "$P/posted.json" "$T/posted.real"
+P5="$T/post5"; mkdir -p "$P5"; cp "$P"/target.json "$P"/lanes.json "$P"/findings.json "$P"/findings.checked.json "$P"/report.md "$P5/"; mkdir "$P5/posted.json"
+rm -f "$T/sent"; node "$SK/post.mjs" "$P5" --send > "$P5/out" 2>&1; p5=$?
+check "post: a receipt that can't be written still reports the posted review" '[ $p5 -eq 0 ] && grep -q "^posted: fixture" "$P5/out" && grep -q "Don.t post it again" "$P5/out"'
 for file in report.md findings.checked.json target.json findings.json lanes.json; do
   cp "$P/$file" "$T/saved"
   case "$file" in
@@ -328,7 +333,7 @@ json.dump([dict(id=1000+i,pull_request_review_id=77,path=x['path'],line=x['line'
           +[dict(id=999,pull_request_review_id=76,path='elsewhere.txt',line=1,original_line=1,original_commit_id=HH,side='RIGHT',body='<!-- pr-panel: %s -->\nother review'%mk(c[0]['body']))],open(T+'/rcomments.full','w'))
 # After a later push GitHub marks a comment outdated: line becomes null, original_line stays.
 json.dump([dict(x,line=None) if x['id']==1000 else x for x in json.load(open(T+'/rcomments.full'))],open(T+'/rcomments.outdated','w'))
-json.dump(dict(id=77,body='<!-- pr-panel -->\nold',commit_id=HH,state='COMMENTED'),open(T+'/review.ok','w'))
+json.dump(dict(id=77,body='<!-- pr-panel -->\nold',commit_id=HH,state='COMMENTED',submitted_at='2026-12-17T10:00:00Z'),open(T+'/review.ok','w'))
 EOF2
 edit_case() { # name, expect (ok|refused), review fixture, comments fixture, [--send]
   cp "$3" "$T/review"; cp "$4" "$T/rcomments"; rm -f "$T"/put "$T"/patched-*
@@ -370,6 +375,10 @@ python3 -c "import json;c=json.load(open('$T/rcomments.full'));c[0]['side']='LEF
 check "edit: a comment on the left side doesn't match" 'edit_case left refused "$T/review.ok" "$T/rcomments.left" --send'
 python3 -c "import json;c=json.load(open('$T/rcomments.full'));d=dict(c[0],id=4242);json.dump(c+[d],open('$T/rcomments.dupe','w'))"
 check "edit: a marker on two posted comments is refused" 'edit_case dupe refused "$T/review.ok" "$T/rcomments.dupe" --send && grep -q "appears on more than one posted comment" "$P/out"'
+python3 -c "import json;r=json.load(open('$T/review.ok'));r['state']='PENDING';r['submitted_at']=None;json.dump(r,open('$T/review.pending','w'))"
+check "edit: refuses a review that isn't submitted" 'edit_case pending refused "$T/review.pending" "$T/rcomments.full" --send && grep -q "is not submitted" "$P/out"'
+python3 -c "import json;c=json.load(open('$T/rcomments.full'));b=c[0]['body'].split(chr(10));b[0]=b[0]+' see above';c[0]['body']=chr(10).join(b);json.dump(c,open('$T/rcomments.prose','w'))"
+check "edit: a marker line with extra text doesn't count" 'edit_case prose refused "$T/review.ok" "$T/rcomments.prose" --send && grep -q "has no pr-panel marker" "$P/out"'
 check "edit: refuses a review that isn't pr-panel's" 'edit_case human refused "$T/review.human" "$T/rcomments.full" --send && grep -q "is not a pr-panel review" "$P/out"'
 # ---------- follow-up reviews ----------
 # previous.mjs: sibling runs of the same PR in the cache folder; the posted review picks the one.
@@ -424,6 +433,29 @@ rm -f "$T/reviews"; python3 -c "import os,time;os.utime('$FC/run.bad/findings.ch
 node "$SK/previous.mjs" "$FC/run.cur" > "$T/prev.out" 2>&1
 check "previous: with nothing posted, a newer run that failed validation is skipped" '[ "$(prev "p[\"run_dir\"].split(\"/\")[-1]")" != run.bad ]'
 printf '[{"id":77,"body":"<!-- pr-panel -->\\nold","state":"COMMENTED","commit_id":"%s","submitted_at":"2026-12-17T10:00:00Z","html_url":"https://x/review77"}]' "$HH" > "$T/reviews"
+
+# A receipt written by a real post: previous.mjs uses its snapshot, even after the run's files change.
+mkdir -p "$FC/run.real"; cp "$P/target.json" "$P/findings.checked.json" "$FC/run.real/"; cp "$T/posted.real" "$FC/run.real/posted.json"
+printf '[{"id":91,"body":"<!-- pr-panel -->\\nreal","state":"COMMENTED","commit_id":"%s","submitted_at":"2026-12-17T11:30:00Z","html_url":"https://x/review91"}]' "$HH" > "$T/reviews"
+echo '[]' > "$T/rcomments"
+python3 -c "import json;p='$FC/run.real/findings.checked.json';c=json.load(open(p));c['counted'][0]['line']=999;json.dump(c,open(p,'w'))"
+node "$SK/previous.mjs" "$FC/run.cur" > "$T/prev.out" 2>&1
+check "previous: a real receipt picks its run and its snapshot wins over later file changes" '[ "$(prev "p[\"run_dir\"].split(\"/\")[-1]")" = run.real ] && [ "$(prev "[f[\"line\"] for f in p[\"findings\"] if f[\"id\"]==\"Y0\"][0]")" != 999 ]'
+# A second receipt for the same review (an edit from another run): the newest wins.
+mkdir -p "$FC/run.real2"; cp "$FC/run.real/"* "$FC/run.real2/"; python3 -c "import json;p='$FC/run.real2/posted.json';r=json.load(open(p));r['posted_at']='2999-01-01T00:00:00Z';json.dump(r,open(p,'w'))"
+node "$SK/previous.mjs" "$FC/run.cur" > "$T/prev.out" 2>&1
+check "previous: with two receipts for one review, the newest wins" '[ "$(prev "p[\"run_dir\"].split(\"/\")[-1]")" = run.real2 ]'
+# Receipts exist, but the latest review isn't one of them: refuse rather than guess by commit.
+printf '[{"id":92,"body":"<!-- pr-panel -->\\nother","state":"COMMENTED","commit_id":"%s","submitted_at":"2026-12-17T12:30:00Z","html_url":"u"}]' "$HH" > "$T/reviews"
+node "$SK/previous.mjs" "$FC/run.cur" > "$T/prev.out" 2>&1
+check "previous: a review no receipt names isn't guessed by commit when receipts exist" '[ ! -e "$FC/run.cur/previous.json" ] && grep -q "recorded by any earlier run" "$T/prev.out"'
+rm -rf "$FC/run.real" "$FC/run.real2"
+# An unreadable sibling run is skipped with a warning.
+mkdir -p "$FC/run.junk"; echo '{' > "$FC/run.junk/target.json"; echo '{}' > "$FC/run.junk/findings.checked.json"
+printf '[{"id":77,"body":"<!-- pr-panel -->\\nold","state":"COMMENTED","commit_id":"%s","submitted_at":"2026-12-17T10:00:00Z","html_url":"https://x/review77"}]' "$HH" > "$T/reviews"
+node "$SK/previous.mjs" "$FC/run.cur" > "$T/prev.out" 2>&1
+check "previous: an unreadable sibling run is skipped with a warning" '[ $? -eq 0 ] && [ -e "$FC/run.cur/previous.json" ] && grep -q "skipped .*run.junk" "$T/prev.out"'
+rm -rf "$FC/run.junk"
 
 # A chain A -> B -> C: B's still-open finding keeps pointing at A's comment.
 mkdir -p "$FC/run.b"; HB=$(printf e%.0s $(seq 40))
@@ -492,6 +524,8 @@ check "follow-up post: previous.json changed after validation is refused" '[ $? 
 mv "$T/prev4.saved" "$P4/previous.json"
 DOWN='{"findings":['"$NEWF"',{"id":"B","previous_id":"F2","title":"still-title","why":"still-why","file":"plus.txt","line":5,"row":"R6","category":"docs","confidence":"plausible"}],"previous":[{"id":"F1","status":"fixed","evidence":'"$EV"'},{"id":"F2","status":"open"},{"id":"F9","status":"gone","evidence":'"$EV"'}]}'
 follow "$DOWN" >/dev/null; node "$SK/post.mjs" "$P4" > "$P4/out" 2>&1
+rm -f "$T/sent" "$P4/posted.json"; node "$SK/post.mjs" "$P4" --send > "$P4/send.out" 2>&1
+check "follow-up post: a downgraded still-open finding stays in the receipt" 'python3 -c "import json;r=json.load(open(\"$P4/posted.json\"));assert [(f[\"id\"],f[\"confidence\"]) for f in r[\"findings\"] if f[\"id\"]==\"B\"]==[(\"B\",\"plausible\")]"'
 check "follow-up post: a downgraded still-open finding keeps its earlier link" 'python3 -c "import json;b=json.load(open(\"$P4/review-payload.json\"))[\"body\"];i=b.index(\"still-title\");assert \"[earlier review](https://x/review77)\" in b[i:i+200]"'
 
 echo '{"findings":[{"row":"R1","category":"docs","title":"invalid","confidence":"confirmed"}]}' > "$P/findings.json"

@@ -1,3 +1,5 @@
 .DS_Store
 # Eval cases name internal PRs, tickets and paths; they stay local.
 skills/*/evals/private/
+# Kept so older checkouts that still have repo profiles never publish them.
+skills/*/profiles/private/

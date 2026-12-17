@@ -6,8 +6,8 @@ import { execFileSync } from 'node:child_process';
 export const REVIEW_MARKER = '<!-- pr-panel -->';
 export const isPanelReview = (body) => String(body ?? '').split('\n')[0].trim() === REVIEW_MARKER;
 
-// An inline comment's marker is its first line: <!-- pr-panel: <finding id> -->.
-export const markerOf = (body) => /^<!-- pr-panel: ([A-Za-z0-9_-]+) -->/.exec(String(body ?? ''))?.[1] ?? null;
+// An inline comment's marker is its whole first line: <!-- pr-panel: <finding id> -->.
+export const markerOf = (body) => /^<!-- pr-panel: ([A-Za-z0-9_-]+) -->$/.exec(String(body ?? '').split('\n')[0].trim())?.[1] ?? null;
 
 // `gh api`, with room for large responses: a PR with many long comments exceeds Node's 1 MB default.
 export const ghApi = (args, input) => execFileSync('gh', ['api', ...args], {
