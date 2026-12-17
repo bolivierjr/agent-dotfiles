@@ -208,9 +208,10 @@ import json,sys
 p=json.load(open(sys.argv[1])); b=p['body']; c=p['comments']; case=sys.argv[2]
 ids=sorted(x['body'].split('pr-panel: ')[1].split(' ')[0] for x in c)
 by={x['body'].split('pr-panel: ')[1].split(' ')[0]:x['body'] for x in c}
-rest=b.index('<details><summary><b>1 question · 1 nitpick · 1 pre-existing</b></summary>')
+rest=b.index('<details><summary><b>❓ 1 question · 🔵 1 nitpick · ⚪ 1 pre-existing</b></summary>')
 ok={'inline':ids==['MF','SF'],
     'labels':'**🔴 issue (blocking):** mustfix-title' in by.get('MF','') and '**🟡 issue (non-blocking):** shouldfix-title' in by.get('SF',''),
+    'groups':(lambda r: r.index('#### ❓ Questions (1)') < r.index('**❓ question (possible must-fix):** question-title') < r.index('#### 🔵 Nitpicks (1)') < r.index('**🔵 nitpick:** nit-title') < r.index('#### ⚪ Pre-existing (1)') < r.index('**⚪ note (pre-existing):** pre-title'))(b[rest:]),
     'dot':b.splitlines()[1].startswith('🔴 **pr-panel review: needs work**'),
     'inline-fold':all(v.index('why-text') < v.index('<details><summary>Evidence</summary>') and v.index('plus.txt:2', v.index('<details>')) for v in by.values()),
     'body-fold':(lambda i: b.index('why-text', i) < b.index('<details><summary>Evidence</summary>', i) and 'plus.txt:2' not in b[i:b.index('<details><summary>Evidence</summary>', i)])(b.index('offdiff-title')),
@@ -224,6 +225,7 @@ EOF2
 check "post: only confirmed must-fix and should-fix go inline" 'layout inline'
 check "post: labels are 🔴 issue (blocking) and 🟡 issue (non-blocking)" 'layout labels'
 check "post: the verdict line starts with its colour dot" 'layout dot'
+check "post: questions, nitpicks and pre-existing each sit under their own heading and symbol" 'layout groups'
 check "post: inline comments show why, with evidence folded below it" 'layout inline-fold'
 check "post: body findings show why, with evidence only inside the fold" 'layout body-fold'
 check "post: a must-fix or should-fix off the diff is visible in the body" 'layout offdiff'

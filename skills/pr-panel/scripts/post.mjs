@@ -170,15 +170,17 @@ for (const l of checked.skippedLanes ?? []) header.push(`Not run: ${l.lane}${l.n
 const unattached = bodyOnly.length
   ? `### Not on a changed line\n\n${bodyOnly.map((f) => entry(f, LABEL[f.severity], true)).join('\n')}`
   : '';
+// Each kind gets its own heading and symbol inside the collapsed section, so they read apart.
+const group = (heading, list, label) => (list.length
+  ? `#### ${heading} (${list.length})\n\n${list.map((f) => entry(f, label(f), true)).join('\n')}` : null);
 const moreParts = [
-  ...questions.map((f) => entry(f, `question (possible ${f.severity})`, true)),
-  ...nits.map((f) => entry(f, 'nitpick', true)),
-  ...preExisting.map((f) => entry(f, 'note (pre-existing)', true)),
-];
-if ((checked.strengths ?? []).length) moreParts.push(`**Strengths**\n\n${checked.strengths.map((s) => `- ${s}`).join('\n')}\n`);
-// The collapsed section's label says what it holds, so nits and questions are visible unexpanded.
-const moreLabel = [questions.length && plural(questions.length, 'question'), nits.length && plural(nits.length, 'nitpick'),
-  preExisting.length && `${preExisting.length} pre-existing`, (checked.strengths ?? []).length && 'strengths'].filter(Boolean).join(' · ');
+  group('❓ Questions', questions, (f) => `❓ question (possible ${f.severity})`),
+  group('🔵 Nitpicks', nits, () => '🔵 nitpick'),
+  group('⚪ Pre-existing', preExisting, () => '⚪ note (pre-existing)'),
+].filter(Boolean);
+if ((checked.strengths ?? []).length) moreParts.push(`#### ✅ Strengths\n\n${checked.strengths.map((s) => `- ${s}`).join('\n')}\n`);
+const moreLabel = [questions.length && `❓ ${plural(questions.length, 'question')}`, nits.length && `🔵 ${plural(nits.length, 'nitpick')}`,
+  preExisting.length && `⚪ ${preExisting.length} pre-existing`, (checked.strengths ?? []).length && '✅ strengths'].filter(Boolean).join(' · ');
 const moreBody = moreParts.length ? `<details><summary><b>${moreLabel}</b></summary>\n\n${moreParts.join('\n')}\n</details>\n` : '';
 let body = [header.join('\n'), unattached, moreBody].filter(Boolean).join('\n\n');
 const LIMIT = 60000;
