@@ -257,16 +257,27 @@ if (live.number !== Number(target.pr) || live.base?.repo?.full_name?.toLowerCase
 if (editId) {
   const done = [];
   try {
-    const res = gh([`${endpoint}/reviews/${editId}`, '--method', 'PUT', '--input', '-'], JSON.stringify({ body }));
+    // GitHub can answer an update with a 500 after applying it (seen once the PR has newer commits),
+    // so on an error, read the object back and accept the write if it now holds the new text.
+    const write = (path, method, text) => {
+      try {
+        gh([path, '--method', method, '--input', '-'], JSON.stringify({ body: text }));
+      } catch (err) {
+        const now = JSON.parse(gh([path])).body ?? '';
+        if (now.trim() !== text.trim()) throw err;
+      }
+    };
+    write(`${endpoint}/reviews/${editId}`, 'PUT', body);
     done.push('review body');
     for (const e of edits) {
-      gh([`repos/${target.repo}/pulls/comments/${e.id}`, '--method', 'PATCH', '--input', '-'], JSON.stringify({ body: e.body }));
+      write(`repos/${target.repo}/pulls/comments/${e.id}`, 'PATCH', e.body);
       done.push(`comment ${e.id}`);
     }
-    console.log(`edited: ${JSON.parse(res).html_url} (${done.join(', ')})`);
+    console.log(`edited: https://github.com/${target.repo}/pull/${target.pr}#pullrequestreview-${editId} (${done.join(', ')})`);
     process.exit(0);
   } catch (e) {
     console.error(`Edit stopped partway. Changed so far: ${done.join(', ') || 'nothing'}. Rerun the same command to finish.`);
+    console.error(`GitHub said: ${String(e.stderr || e.message).trim()}`);
     process.exit(1);
   }
 }

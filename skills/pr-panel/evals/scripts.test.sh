@@ -271,12 +271,14 @@ body() { if [ "$input" = "-" ]; then cat; else cat "$input"; fi; }
 case "$method $ep" in
   "GET repos/o/r/pulls/1") cat "$FAKE/live" ;;
   "POST repos/o/r/pulls/1/reviews") body > "$FAKE/sent"; echo '{"html_url":"fixture"}' ;;
-  "GET repos/o/r/pulls/1/reviews/77") cat "$FAKE/review" ;;
+  "GET repos/o/r/pulls/1/reviews/77") if [ -n "$FLAKY_500" ] && [ -e "$FAKE/put" ]; then cat "$FAKE/put"; else cat "$FAKE/review"; fi ;;
   # Like the real API: the per-review list has no line; the PR-level list (slurped pages) does.
   "GET repos/o/r/pulls/1/reviews/77/comments") python3 -c "import json,sys;print(json.dumps([dict(c,line=None,original_line=None,side=None) for c in json.load(open(sys.argv[1]))]))" "$FAKE/rcomments" ;;
   "GET repos/o/r/pulls/1/comments") echo "[$(cat "$FAKE/rcomments")]" ;;
-  "PUT repos/o/r/pulls/1/reviews/77") body > "$FAKE/put"; echo '{"html_url":"fixture-edit"}' ;;
-  "PATCH repos/o/r/pulls/comments/"*) body > "$FAKE/patched-${ep##*/}"; echo '{}' ;;
+  # FLAKY_500=1 applies the write, then fails like GitHub's 500 with an empty body.
+  "PUT repos/o/r/pulls/1/reviews/77") body > "$FAKE/put"; [ -n "$FLAKY_500" ] && { echo 'unexpected end of JSON input' >&2; exit 1; }; echo '{"html_url":"fixture-edit"}' ;;
+  "PATCH repos/o/r/pulls/comments/"*) body > "$FAKE/patched-${ep##*/}"; [ -n "$FLAKY_500" ] && { echo 'unexpected end of JSON input' >&2; exit 1; }; echo '{}' ;;
+  "GET repos/o/r/pulls/comments/"*) cat "$FAKE/patched-${ep##*/}" 2>/dev/null || echo '{"body":""}' ;;
   *) echo "unexpected gh call: $method $ep" >&2; exit 2 ;;
 esac
 EOF
@@ -341,6 +343,8 @@ check "edit: dry run changes nothing" 'edit_case dry ok "$T/review.ok" "$T/rcomm
 check "edit: --send replaces the body and every inline comment" 'edit_case send ok "$T/review.ok" "$T/rcomments.full" --send && edited_all'
 check "edit: an outdated comment is matched by where it was posted" 'edit_case outdated ok "$T/review.ok" "$T/rcomments.outdated" --send && edited_all'
 live o/r "$B" 1111111111111111111111111111111111111111
+FLAKY_500=1 edit_case flaky ok "$T/review.ok" "$T/rcomments.full" --send; flaky_code=$code
+check "edit: an update GitHub applied but answered with an error counts as done" '[ $flaky_code -eq 0 ] && edited_all && grep -q "^edited:" "$P/out"'
 check "edit: still works after the PR gets new commits" 'edit_case pushed ok "$T/review.ok" "$T/rcomments.full" --send && edited_all'
 rm -f "$T/sent"; node "$SK/post.mjs" "$P" --send > "$P/out" 2>&1
 check "post: a new review is still refused after new commits" '[ $? -ne 0 ] && [ ! -e "$T/sent" ]'
