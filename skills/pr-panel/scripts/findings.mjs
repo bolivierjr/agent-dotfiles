@@ -62,6 +62,10 @@ function formatProblem(f) {
 
 const counted = [];
 const flagged = [];
+const EVIDENCE_KINDS = ['trace', 'command', 'mutant', 'doc'];
+const badEvidence = (list) => !Array.isArray(list) || list.some((e) => !EVIDENCE_KINDS.includes(e?.kind) || !nonEmpty(e.detail));
+// Finding ids become comment markers and link keys, so they must be unique and marker-safe.
+const ids = input.findings.map((raw, i) => (raw && typeof raw === 'object' ? raw.id ?? `F${i + 1}` : null));
 for (const [i, raw] of input.findings.entries()) {
   if (!raw || typeof raw !== 'object') {
     flagged.push({ title: `finding ${i + 1}`, reason: 'expected a finding object' });
@@ -75,7 +79,9 @@ for (const [i, raw] of input.findings.entries()) {
     row: norm(raw.row, (s) => s.toUpperCase()),
     checks: [],
   };
-  const problem = formatProblem(f);
+  const problem = typeof f.id !== 'string' || !/^[A-Za-z0-9_-]{1,40}$/.test(f.id) ? `id "${f.id}" must be 1-40 letters, digits, - or _`
+    : ids.indexOf(f.id) !== i ? `id "${f.id}" is used by more than one finding`
+    : formatProblem(f);
   if (problem) {
     flagged.push({ ...f, reason: problem });
     continue;
@@ -115,7 +121,7 @@ if (previous) {
     else if (!STATUS.includes(entry.status)) reason = `earlier finding ${old.id}: status must be fixed, open or gone`;
     else if (entry.status === 'open' && linked.length !== 1) reason = `earlier finding ${old.id} is open, so exactly one current finding needs previous_id "${old.id}"`;
     else if (entry.status !== 'open' && linked.length) reason = `earlier finding ${old.id} is ${entry.status}, but a current finding names it in previous_id`;
-    else if (entry.status !== 'open' && (!Array.isArray(entry.evidence) || !entry.evidence.length || entry.evidence.some((e) => !nonEmpty(e?.detail)))) reason = `earlier finding ${old.id} is ${entry.status} and needs evidence`;
+    else if (entry.status !== 'open' && (badEvidence(entry.evidence) || !entry.evidence.length)) reason = `earlier finding ${old.id} is ${entry.status} and needs evidence: kind (trace, command, mutant or doc) and detail`;
     if (reason) flagged.push({ title: old.title, reason });
     else since.push({ ...old, status: entry.status, evidence: entry.evidence ?? [], current_id: linked[0]?.id ?? null });
   }
@@ -200,7 +206,9 @@ rest.push(details('Lanes', `| Lane | Status | Note |\n|---|---|---|\n${lanes.map
 const out = [...header, section('Must fix', mustFix), section('Should fix', shouldFix), ...rest];
 
 const report = out.filter((part) => part !== null).join('\n');
-const checked = { target, verdict, incomplete, skipped, counted, flagged, rejected };
+// The follow-up data is part of what --verify compares, so previous.json can't change after validation.
+const followUp = previous ? { head: previous.head, review_url: previous.review_url, items: since } : null;
+const checked = { target, verdict, incomplete, skipped, counted, flagged, rejected, followUp };
 const json = JSON.stringify(checked, null, 2);
 if (process.argv[3] === '--verify') {
   // Re-render from the current inputs so stale files cannot authorize a different review.
@@ -211,7 +219,6 @@ if (process.argv[3] === '--verify') {
   }
   // post.mjs renders the posted review from this data; the full report stays local.
   const skippedLanes = lanes.filter((l) => l.status === 'Skipped').map((l) => ({ lane: l.lane, note: l.note ?? '' }));
-  const followUp = previous ? { head: previous.head, review_url: previous.review_url, items: since } : null;
   process.stdout.write(JSON.stringify({ target, verdict, incomplete, counted, report, strengths: input.strengths ?? [], skippedLanes, followUp }));
 } else {
   writeFileSync(join(runDir, 'report.md'), report);

@@ -140,5 +140,6 @@ deployment or posting. Never edit the user's checkout, commit, push or post as a
 | `scripts/findings.mjs` | Checks the findings, computes the verdict, renders `report.md` |
 | `scripts/post.mjs` | Builds the review payload; posts only with `--send` |
 | `scripts/previous.mjs` | Finds the previous run of the same PR for a follow-up review |
+| `scripts/github.mjs` | Shared GitHub helpers: what counts as a pr-panel review and marker |
 | `profiles/` | Per-repo hints and eval sets, kept local in `profiles/private/` ([format](profiles/README.md)) |
 | `evals/` | How to run an eval round (`README.md`) and the scripts' regression tests (`scripts.test.sh`) |

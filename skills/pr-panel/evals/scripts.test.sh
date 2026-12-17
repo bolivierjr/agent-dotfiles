@@ -156,6 +156,8 @@ case_f "rejection needs reason" '{"findings":[],"rejected":[{"title":"y","why":"
 case_f "missing why is sent back" '{"findings":[{"title":"x","row":"R7","category":"cleanup","confidence":"confirmed","evidence":'"$ev"'}]}' 1 ''
 case_f "why over 280 characters is sent back" '{"findings":[{"title":"x","why":"'"$(printf 'w%.0s' $(seq 281))"'","row":"R7","category":"cleanup","confidence":"confirmed","evidence":'"$ev"'}]}' 1 ''
 case_f "fix over 280 characters is sent back" '{"findings":[{"title":"x","why":"w","fix":"'"$(printf 'f%.0s' $(seq 281))"'","row":"R7","category":"cleanup","confidence":"confirmed","evidence":'"$ev"'}]}' 1 ''
+case_f "a duplicate finding id is sent back" '{"findings":[{"id":"F2","title":"x","why":"w","row":"R7","category":"cleanup","confidence":"confirmed","evidence":'"$ev"'},{"title":"y","why":"w","row":"R7","category":"cleanup","confidence":"confirmed","evidence":'"$ev"'}]}' 1 'used by more than one finding'
+case_f "an id that can't be a marker is sent back" '{"findings":[{"id":"F 1","title":"x","why":"w","row":"R7","category":"cleanup","confidence":"confirmed","evidence":'"$ev"'}]}' 1 'must be 1-40 letters'
 case_f "R6 correctness allowed" '{"findings":[{"title":"x","why":"w","row":"R6","category":"correctness","confidence":"confirmed","evidence":'"$ev"'}]}' 0 '1 should-fix'
 case_f "code-review skipped -> incomplete" '{"findings":[]}' 0 'incomplete' '[{"lane":"code-review","status":"Skipped"}]'
 run_f '{"findings":[]}'
@@ -213,7 +215,7 @@ ok={'inline':ids==['MF','SF'],
     'labels':'**🔴 issue (blocking):** mustfix-title' in by.get('MF','') and '**🟡 issue (non-blocking):** shouldfix-title' in by.get('SF',''),
     'groups':(lambda r: r.index('#### ❓ Questions (1)') < r.index('**❓ question (possible must-fix):** question-title') < r.index('#### 🔵 Nitpicks (1)') < r.index('**🔵 nitpick:** nit-title') < r.index('#### ⚪ Pre-existing (1)') < r.index('**⚪ note (pre-existing):** pre-title'))(b[rest:]),
     'dot':b.splitlines()[1].startswith('🔴 **pr-panel review: needs work**'),
-    'inline-fold':all(v.index('why-text') < v.index('<details><summary>Evidence</summary>') and v.index('plus.txt:2', v.index('<details>')) for v in by.values()),
+    'inline-fold':all((lambda o: v.index('why-text') < o and 'plus.txt:2' in v[o:v.index('</details>', o)] and 'plus.txt:2' not in v[:o])(v.index('<details><summary>Evidence</summary>')) for v in by.values()),
     'body-fold':(lambda i: b.index('why-text', i) < b.index('<details><summary>Evidence</summary>', i) and 'plus.txt:2' not in b[i:b.index('<details><summary>Evidence</summary>', i)])(b.index('offdiff-title')),
     'offdiff':'### Not on a changed line' in b and b.index('offdiff-title')<rest,
     'collapsed':all(b.index(t)>rest for t in ['nit-title','question-title','pre-title']),
@@ -252,6 +254,8 @@ leak_case x 'k1 SURVIVED: mutants.json.results.json' 'ok'
 check "post: evidence naming a run file is refused" '[ $code -ne 0 ] && grep -q "mutants.json.results.json" "$P3/out" && [ ! -e "$P3/review-payload.json" ]'
 leak_case x 'a mutant dropping plus.txt:2 passed all 3 tests' "see $P3/lane-spec.md" Skipped
 check "post: a skipped lane's note with the run directory is refused" '[ $code -ne 0 ] && [ ! -e "$P3/review-payload.json" ]'
+leak_case x 'still open, see previous.json' 'ok'
+check "post: evidence naming previous.json is refused" '[ $code -ne 0 ] && grep -q "previous.json" "$P3/out"'
 leak_case x 'a mutant dropping plus.txt:2 passed all 3 tests' 'xhigh, 1 finding'
 check "post: self-contained evidence passes" '[ $code -eq 0 ] && [ -e "$P3/review-payload.json" ]'
 
@@ -336,8 +340,11 @@ import json,glob,sys
 P,T=sys.argv[1:]
 p=json.load(open(P+'/review-payload.json'))
 assert json.load(open(T+'/put'))['body']==p['body']
-got=sorted(json.load(open(f))['body'] for f in glob.glob(T+'/patched-*'))
-assert got==sorted(c['body'] for c in p['comments']) and len(got)==len(p['comments'])>0
+mk=lambda b:b.split('pr-panel: ')[1].split(' ')[0]
+posted={mk(c['body']):c['id'] for c in json.load(open(T+'/rcomments')) if c.get('pull_request_review_id')==77 and c['body'].startswith('<!-- pr-panel: ')}
+want={f"{T}/patched-{posted[mk(c['body'])]}":c['body'] for c in p['comments']}
+assert want and sorted(glob.glob(T+'/patched-*'))==sorted(want)
+assert all(json.load(open(f))['body']==b for f,b in want.items())
 EOF2
 }
 check "edit: dry run changes nothing" 'edit_case dry ok "$T/review.ok" "$T/rcomments.full" && [ ! -e "$T/put" ] && ! ls "$T"/patched-* >/dev/null 2>&1'
@@ -355,6 +362,14 @@ check "edit: refuses when a finding has no posted comment" 'edit_case missing re
 python3 -c "import json;r=json.load(open('$T/review.ok'));r['commit_id']='0'*40;json.dump(r,open('$T/review.stale','w'))"
 check "edit: refuses a review on another commit" 'edit_case stale refused "$T/review.stale" "$T/rcomments.full" --send && grep -q "not the reviewed" "$P/out"'
 python3 -c "import json;r=json.load(open('$T/review.ok'));r['body']='LGTM';json.dump(r,open('$T/review.human','w'))"
+python3 -c "import json;r=json.load(open('$T/review.ok'));r['body']='# pr-panel review notes from Alice';json.dump(r,open('$T/review.lookalike','w'))"
+check "edit: refuses a human review that only looks like pr-panel's" 'edit_case lookalike refused "$T/review.lookalike" "$T/rcomments.full" --send && grep -q "is not a pr-panel review" "$P/out"'
+python3 -c "import json;c=json.load(open('$T/rcomments.full'));c[0]['body']='quoting <!-- pr-panel: '+c[0]['body'].split('pr-panel: ')[1];json.dump(c,open('$T/rcomments.quoted','w'))"
+check "edit: a marker that isn't at the start of a comment doesn't count" 'edit_case quoted refused "$T/review.ok" "$T/rcomments.quoted" --send && grep -q "has no pr-panel marker" "$P/out"'
+python3 -c "import json;c=json.load(open('$T/rcomments.full'));c[0]['side']='LEFT';json.dump(c,open('$T/rcomments.left','w'))"
+check "edit: a comment on the left side doesn't match" 'edit_case left refused "$T/review.ok" "$T/rcomments.left" --send'
+python3 -c "import json;c=json.load(open('$T/rcomments.full'));d=dict(c[0],id=4242);json.dump(c+[d],open('$T/rcomments.dupe','w'))"
+check "edit: a marker on two posted comments is refused" 'edit_case dupe refused "$T/review.ok" "$T/rcomments.dupe" --send && grep -q "appears on more than one posted comment" "$P/out"'
 check "edit: refuses a review that isn't pr-panel's" 'edit_case human refused "$T/review.human" "$T/rcomments.full" --send && grep -q "is not a pr-panel review" "$P/out"'
 # ---------- follow-up reviews ----------
 # previous.mjs: sibling runs of the same PR in the cache folder; the posted review picks the one.
@@ -385,6 +400,52 @@ rm -f "$FC/run.cur/previous.json"; node "$SK/previous.mjs" "$FC/run.cur" > "$T/p
 check "previous: no run matching the posted review means a first review" '[ ! -e "$FC/run.cur/previous.json" ] && grep -q "treating this as a first review" "$T/prev.out"'
 rm -f "$T/reviews"
 
+# Reviews: pending ones and human look-alikes don't count, and ties go to the higher id.
+latest() { node --input-type=module -e "import { latestPanelReview } from '$SK/github.mjs'; const r = latestPanelReview(JSON.parse(process.argv[1])); console.log(r ? r.id : 'none');" "$1"; }
+check "previous: a pending review is skipped" '[ "$(latest '"'"'[{"id":77,"body":"<!-- pr-panel -->","state":"COMMENTED","submitted_at":"2026-12-17T10:00:00Z"},{"id":80,"body":"<!-- pr-panel -->","state":"PENDING","submitted_at":null}]'"'"')" = 77 ]'
+check "previous: equal times go to the higher review id" '[ "$(latest '"'"'[{"id":77,"body":"<!-- pr-panel -->","state":"COMMENTED","submitted_at":"2026-12-17T10:00:00Z"},{"id":79,"body":"<!-- pr-panel -->","state":"COMMENTED","submitted_at":"2026-12-17T10:00:00Z"}]'"'"')" = 79 ]'
+check "previous: a human review that looks like pr-panel's is ignored" '[ "$(latest '"'"'[{"id":81,"body":"# pr-panel review notes from Alice","state":"COMMENTED","submitted_at":"2026-12-17T10:00:00Z"}]'"'"')" = none ]'
+
+# Several runs at the posted commit: the one that recorded posting it wins; otherwise refuse.
+mkdir -p "$FC/run.dup" "$FC/run.bad"
+cp "$FC/run.old/target.json" "$FC/run.dup/"; cp "$FC/run.old/findings.checked.json" "$FC/run.dup/"
+cp "$FC/run.old/target.json" "$FC/run.bad/"; python3 -c "import json;c=json.load(open('$FC/run.old/findings.checked.json'));c['flagged']=[{'title':'x','reason':'y'}];json.dump(c,open('$FC/run.bad/findings.checked.json','w'))"
+touch "$FC/run.dup/findings.checked.json" "$FC/run.bad/findings.checked.json"
+printf '[{"id":77,"body":"<!-- pr-panel -->\\nold","state":"COMMENTED","commit_id":"%s","submitted_at":"2026-12-17T10:00:00Z","html_url":"https://x/review77"}]' "$HH" > "$T/reviews"
+printf '[{"id":5,"pull_request_review_id":77,"body":"<!-- pr-panel: F1 -->\\nx","html_url":"https://x/c1"}]' > "$T/rcomments"
+echo '{"previous":"stale"}' > "$FC/run.cur/previous.json"
+node "$SK/previous.mjs" "$FC/run.cur" > "$T/prev.out" 2>&1
+check "previous: two unrecorded runs at the posted commit are refused, and stale output removed" '[ ! -e "$FC/run.cur/previous.json" ] && grep -q "several earlier runs" "$T/prev.out"'
+echo '{"review_id":77}' > "$FC/run.old/posted.json"
+node "$SK/previous.mjs" "$FC/run.cur" > "$T/prev.out" 2>&1
+check "previous: the run that recorded posting the review wins over a newer one" '[ "$(prev "p[\"run_dir\"].split(\"/\")[-1]")" = run.old ]'
+check "previous: a run that failed validation is never chosen" '! grep -q run.bad "$FC/run.cur/previous.json"'
+rm -f "$T/reviews"; python3 -c "import os,time;os.utime('$FC/run.bad/findings.checked.json',(time.time()+600,time.time()+600))"
+node "$SK/previous.mjs" "$FC/run.cur" > "$T/prev.out" 2>&1
+check "previous: with nothing posted, a newer run that failed validation is skipped" '[ "$(prev "p[\"run_dir\"].split(\"/\")[-1]")" != run.bad ]'
+printf '[{"id":77,"body":"<!-- pr-panel -->\\nold","state":"COMMENTED","commit_id":"%s","submitted_at":"2026-12-17T10:00:00Z","html_url":"https://x/review77"}]' "$HH" > "$T/reviews"
+
+# A chain A -> B -> C: B's still-open finding keeps pointing at A's comment.
+mkdir -p "$FC/run.b"; HB=$(printf e%.0s $(seq 40))
+python3 - "$FC" "$HB" "$B" <<'EOF2'
+import json,sys
+FC,HB,B=sys.argv[1:]
+json.dump(dict(repo='o/r',pr=1,base=B,head=HB,title='t',root='/x'),open(f'{FC}/run.b/target.json','w'))
+json.dump(dict(counted=[dict(id='B1',previous_id='F1',title='b1',file='plus.txt',line=2,severity='should-fix',confidence='confirmed',why='w')]),open(f'{FC}/run.b/findings.checked.json','w'))
+json.dump(dict(head='x'*40,findings=[dict(id='F1',url='https://x/c1',link='comment')]),open(f'{FC}/run.b/previous.json','w'))
+json.dump(dict(review_id=90),open(f'{FC}/run.b/posted.json','w'))
+EOF2
+printf '[{"id":90,"body":"<!-- pr-panel -->\\nB","state":"COMMENTED","commit_id":"%s","submitted_at":"2026-12-17T12:00:00Z","html_url":"https://x/review90"}]' "$HB" > "$T/reviews"
+echo '[]' > "$T/rcomments"
+node "$SK/previous.mjs" "$FC/run.cur" > "$T/prev.out" 2>&1
+check "previous: a still-open finding keeps its original comment across follow-ups" '[ "$(prev "[(f[\"id\"],f[\"url\"],f[\"link\"]) for f in p[\"findings\"]]")" = "[('"'"'B1'"'"', '"'"'https://x/c1'"'"', '"'"'comment'"'"')]" ]'
+
+# GitHub responses over Node's 1 MB default don't break it.
+python3 -c "import json;json.dump([dict(id=1000+i,pull_request_review_id=90,body='<!-- pr-panel: Z%d -->\n'%i+'x'*12000,html_url='u') for i in range(100)],open('$T/rcomments','w'))"
+node "$SK/previous.mjs" "$FC/run.cur" > "$T/prev.out" 2>&1
+check "previous: a 1.2 MB comment list is read" '[ $? -eq 0 ] && [ -e "$FC/run.cur/previous.json" ]'
+rm -f "$T/reviews" "$T/rcomments"
+
 # findings.mjs: every earlier finding needs a status, and open ones link to one current finding.
 P4="$T/post4"; mkdir -p "$P4"; cp "$P/target.json" "$P/lanes.json" "$P4/"
 printf '{"head":"%s","review_url":"https://x/review77","findings":[{"id":"F1","severity":"must-fix","title":"old-fixed-title","url":"https://x/c1","link":"comment"},{"id":"F2","severity":"should-fix","title":"old-open-title","url":"https://x/review77","link":"review"},{"id":"F9","severity":"should-fix","title":"old-gone-title","url":null,"link":null}]}' "$(printf d%.0s $(seq 40))" > "$P4/previous.json"
@@ -404,6 +465,9 @@ check "follow-up: open without a linked current finding is sent back" '[ "$(foll
 check "follow-up: fixed without evidence is sent back" '[ "$(follow "$NOEV")" = 1 ]'
 check "follow-up: previous_id naming a fixed finding is sent back" '[ "$(follow "$BADLINK")" = 1 ]'
 
+NOKIND='{"findings":['"$NEWF,$OPENF"'],"previous":[{"id":"F1","status":"fixed","evidence":[{"detail":"plus.txt:2"}]},{"id":"F2","status":"open"},{"id":"F9","status":"gone","evidence":'"$EV"'}]}'
+check "follow-up: fixed evidence without a kind is sent back" '[ "$(follow "$NOKIND")" = 1 ]'
+
 # post.mjs: only new findings go inline; still-open ones link to their earlier comment.
 follow "$GOOD" >/dev/null; node "$SK/post.mjs" "$P4" > "$P4/out" 2>&1
 fl() { python3 - "$P4/review-payload.json" "$1" "$(printf d%.0s $(seq 10))" <<'EOF2'
@@ -422,6 +486,13 @@ check "follow-up post: only new findings go inline" 'fl inline'
 check "follow-up post: the summary line counts fixed, gone, open and new" 'fl summary'
 check "follow-up post: resolved findings are listed with their earlier comments" 'fl resolved'
 check "follow-up post: a still-open finding links its earlier comment and isn't reposted" 'fl still'
+cp "$P4/previous.json" "$T/prev4.saved"; python3 -c "import json;p=json.load(open('$P4/previous.json'));p['findings'][1]['url']=None;json.dump(p,open('$P4/previous.json','w'))"
+node "$SK/post.mjs" "$P4" > "$P4/out" 2>&1
+check "follow-up post: previous.json changed after validation is refused" '[ $? -ne 0 ] && grep -q "saved review changed" "$P4/out"'
+mv "$T/prev4.saved" "$P4/previous.json"
+DOWN='{"findings":['"$NEWF"',{"id":"B","previous_id":"F2","title":"still-title","why":"still-why","file":"plus.txt","line":5,"row":"R6","category":"docs","confidence":"plausible"}],"previous":[{"id":"F1","status":"fixed","evidence":'"$EV"'},{"id":"F2","status":"open"},{"id":"F9","status":"gone","evidence":'"$EV"'}]}'
+follow "$DOWN" >/dev/null; node "$SK/post.mjs" "$P4" > "$P4/out" 2>&1
+check "follow-up post: a downgraded still-open finding keeps its earlier link" 'python3 -c "import json;b=json.load(open(\"$P4/review-payload.json\"))[\"body\"];i=b.index(\"still-title\");assert \"[earlier review](https://x/review77)\" in b[i:i+200]"'
 
 echo '{"findings":[{"row":"R1","category":"docs","title":"invalid","confidence":"confirmed"}]}' > "$P/findings.json"
 node "$SK/findings.mjs" "$P" >/dev/null 2>&1

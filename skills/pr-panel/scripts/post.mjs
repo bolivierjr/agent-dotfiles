@@ -18,6 +18,7 @@
 
 import { writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { ghApi, isPanelReview, markerOf } from './github.mjs';
 import { execFileSync } from 'node:child_process';
 
 const runDir = process.argv[2];
@@ -118,7 +119,8 @@ const LABEL = { 'must-fix': '🔴 issue (blocking)', 'should-fix': '🟡 issue (
 // One posted finding: title, why and fix in the open, and the proof in a collapsed Evidence fold.
 function entry(f, label, withLocation) {
   const where = withLocation && f.file ? ` · \`${f.file}${Number.isInteger(f.line) ? `:${f.line}` : ''}\`` : '';
-  const lines = [`**${label}:** ${f.title}${where}`, '', f.why];
+  const earlier = earlierLinkOf(f);
+  const lines = [`**${label}:** ${f.title}${where}${earlier ? ` · ${earlier}` : ''}`, '', f.why];
   if (f.fix) lines.push('', `**Fix:** ${f.fix}`);
   const proof = [];
   if (f.failure_scenario) proof.push(f.failure_scenario, '');
@@ -133,7 +135,12 @@ const bodyOnly = [];
 const followUp = checked.followUp;
 const earlierUrl = new Map((followUp?.items ?? []).filter((x) => x.status === 'open' && x.url).map((x) => [x.current_id, x.url]));
 const earlierText = (x) => `earlier ${x.link === 'review' ? 'review' : 'comment'}`;
-const earlierOf = new Map((followUp?.items ?? []).map((x) => [x.current_id, x]));
+const earlierOf = new Map((followUp?.items ?? []).filter((x) => x.current_id).map((x) => [x.current_id, x]));
+function earlierLinkOf(f) {
+  const x = earlierOf.get(f.id);
+  // Findings in the "Still open" section show their link there; every other still-open one shows it here.
+  return x?.url && !linked.some((l) => l.id === f.id) ? `[${earlierText(x)}](${x.url})` : '';
+}
 const linked = checked.counted.filter((f) => f.confidence === 'confirmed' && LABEL[f.severity] && earlierUrl.has(f.id));
 for (const f of checked.counted) {
   if (f.confidence !== 'confirmed' || !LABEL[f.severity] || earlierUrl.has(f.id)) continue;
@@ -210,7 +217,7 @@ const payload = { commit_id: target.head, event: 'COMMENT', body, comments };
 
 // A posted review is read on GitHub, where nobody can open the run directory. Refuse any payload that
 // cites a run file or the run directory itself; the verifier rewords the evidence instead.
-const RUN_FILE = /\b(?:lane-[\w-]+\.md|mutants[\w.-]*\.(?:json|log|txt)|findings(?:\.checked|\.partial)?\.json|target\.json|lanes\.json|review-payload\.json|pr-body\.md|changed-files\.txt|e2e-recovery\.md|code-review\.(?:start|end)|verifier-repro\/)|\.cache\/pr-panel\//g;
+const RUN_FILE = /\b(?:lane-[\w-]+\.md|mutants[\w.-]*\.(?:json|log|txt)|findings(?:\.checked|\.partial)?\.json|target\.json|lanes\.json|review-payload\.json|previous\.json|posted\.json|pr-body\.md|changed-files\.txt|e2e-recovery\.md|code-review\.(?:start|end)|verifier-repro\/)|\.cache\/pr-panel\//g;
 const runPath = resolve(runDir);
 const cited = (text) => [...new Set([...(text.match(RUN_FILE) ?? []), ...(text.includes(runPath) ? [runPath] : [])])];
 const leaks = [
@@ -231,7 +238,7 @@ writeFileSync(payloadPath, serialized);
 console.log(`${comments.length} inline comment(s), ${bodyOnly.length} must-fix or should-fix finding(s) in the body only, on ${target.repo}#${target.pr}`);
 for (const c of comments) console.log(`  ${c.path}:${c.line}  ${c.body.split('\n')[1]}`);
 const endpoint = `repos/${target.repo}/pulls/${target.pr}`;
-const gh = (args, input) => execFileSync('gh', ['api', ...args], { encoding: 'utf8', ...(input === undefined ? {} : { input }) });
+const gh = ghApi;
 
 // For --edit: the earlier review and the inline comment each finding replaces.
 let edits = null;
@@ -241,15 +248,20 @@ if (editId) {
   const posted = JSON.parse(gh(['--paginate', '--slurp', `${endpoint}/comments?per_page=100`]))
     .flat().filter((c) => c.pull_request_review_id === Number(editId));
   const problems = [];
-  if (!/^(<!-- pr-panel|# pr-panel review)/.test(review.body ?? '')) problems.push(`review ${editId} is not a pr-panel review`);
+  if (!isPanelReview(review.body)) problems.push(`review ${editId} is not a pr-panel review`);
   if (review.commit_id !== target.head) problems.push(`review ${editId} was posted on ${String(review.commit_id).slice(0, 10)}, not the reviewed ${target.head.slice(0, 10)}`);
-  const markerOf = (text) => /<!-- pr-panel: (\S+) -->/.exec(text ?? '')?.[1];
+  // Every posted comment must carry one unique marker, or the matching below could miss or merge some.
+  const postedIds = posted.map((c) => markerOf(c.body));
+  postedIds.forEach((id, i) => {
+    if (!id) problems.push(`posted comment ${posted[i].id} has no pr-panel marker`);
+    else if (postedIds.indexOf(id) !== i) problems.push(`marker ${id} appears on more than one posted comment`);
+  });
   const byId = new Map(posted.map((c) => [markerOf(c.body), c]));
   for (const c of comments) {
     const old = byId.get(markerOf(c.body));
     // Match where the comment was posted on the reviewed commit; later pushes can mark it outdated.
     if (!old) problems.push(`${c.path}:${c.line} has no posted comment to replace`);
-    else if (old.original_commit_id !== target.head || old.path !== c.path || old.original_line !== c.line) {
+    else if (old.original_commit_id !== target.head || old.path !== c.path || old.original_line !== c.line || (old.side ?? 'RIGHT') !== 'RIGHT') {
       problems.push(`${markerOf(c.body)} was posted at ${old.path}:${old.original_line} on ${String(old.original_commit_id).slice(0, 10)}, now at ${c.path}:${c.line}`);
     }
   }
@@ -294,6 +306,7 @@ if (editId) {
       write(`repos/${target.repo}/pulls/comments/${e.id}`, 'PATCH', e.body);
       done.push(`comment ${e.id}`);
     }
+    writeFileSync(join(runDir, 'posted.json'), JSON.stringify({ review_id: Number(editId), head: target.head }, null, 2));
     console.log(`edited: https://github.com/${target.repo}/pull/${target.pr}#pullrequestreview-${editId} (${done.join(', ')})`);
     process.exit(0);
   } catch (e) {
@@ -311,5 +324,6 @@ if (base !== target.base) {
   console.error('The PR merge base changed. Review the updated diff before posting.');
   process.exit(1);
 }
-const res = gh([`${endpoint}/reviews`, '--method', 'POST', '--input', '-'], serialized);
-console.log(`posted: ${JSON.parse(res).html_url}`);
+const res = JSON.parse(gh([`${endpoint}/reviews`, '--method', 'POST', '--input', '-'], serialized));
+writeFileSync(join(runDir, 'posted.json'), JSON.stringify({ review_id: res.id ?? null, head: target.head }, null, 2));
+console.log(`posted: ${res.html_url}`);

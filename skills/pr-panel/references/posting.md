@@ -23,7 +23,8 @@ Use only a validated report for a PR. A branch with a different tip or a range s
    changed, keep the report local and review the updated target before posting.
    It submits one review with event `COMMENT` (never approve or request changes), with the body and
    inline comments described below.
-   Report the URL it prints.
+   Report the URL it prints. It records the review's ID in `<run_dir>/posted.json` (so does a
+   successful `--edit`), which tells the next follow-up which run posted the review.
 
 What goes where:
 
