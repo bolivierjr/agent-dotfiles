@@ -13,12 +13,15 @@ cd "<run_dir>/wt" && claude -p "/code-review <level> <base>...<head>" \
   --allowedTools "Read Grep Glob Bash(git show:*) Bash(git diff:*) Bash(git log:*) Bash(git blame:*) Bash(git grep:*) Bash(git rev-parse:*) Bash(git ls-files:*) Bash(git cat-file:*) Bash(git merge-base:*) Bash(grep:*) Bash(cat:*) Bash(head:*) Bash(tail:*) Bash(ls:*) Bash(wc:*)" \
   --disallowedTools "Bash(git * --output*) Bash(git * -O*) Bash(git * --open-files-in-pager*) Bash(git * --ext-diff*) Bash(git * --textconv*)" \
   --no-session-persistence \
-  --max-budget-usd 25 \
+  --max-budget-usd 100 \
   < /dev/null > "<run_dir>/lane-code-review.md" 2> "<run_dir>/lane-code-review.err"
 ```
 
-- Use the host's background process tools in SKILL.md. Set a 30-minute deadline, stop the process
+- Use the host's background process tools in SKILL.md. Set a 2-hour deadline, stop the process
   on timeout and wait for it to finish before worktree removal. A missing Claude CLI skips this lane.
+- The cap and the deadline are ceilings for a run that goes wrong, not estimates: a large PR (over
+  40 files) can take much longer than a small one and still finish well inside them. A run that hits
+  either is marked `Skipped`, and the rest of the panel still reports.
 - `<level>` is `xhigh` unless the user passed `--level`. Always pass a level: with none, the skill
   reuses whatever level was last typed.
 - The flags narrow the tools available to the CLI. These observations are for the version below.
