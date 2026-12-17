@@ -4,7 +4,7 @@ Personal skills for coding agents (Claude Code and Codex).
 
 | Skill | What it does |
 |---|---|
-| [<code>pr&#8209;panel</code>](skills/pr-panel/README.md) | Reviews a GitHub PR, branch or commit range with a panel of review lanes and one verifier, and posts to the PR only when asked |
+| [<code>pr&#8209;panel</code>](skills/pr-panel) | Reviews a GitHub PR, branch or commit range with a panel of review lanes and one verifier, and posts to the PR only when asked |
 
 Each skill's README lists what it needs and how to use it.
 
