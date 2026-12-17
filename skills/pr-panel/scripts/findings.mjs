@@ -48,6 +48,10 @@ function formatProblem(f) {
   }
   if (!['confirmed', 'plausible'].includes(f.confidence)) return `confidence "${f.confidence}" is not confirmed or plausible`;
   if (!nonEmpty(f.title)) return 'no title';
+  // A posted review shows why and fix in the open, so both stay short; the proof goes in a fold.
+  if (!nonEmpty(f.why)) return 'no "why": one or two sentences for the PR author';
+  if (f.why.length > 280) return `"why" is ${f.why.length} characters; keep it to 280`;
+  if (f.fix !== undefined && (typeof f.fix !== 'string' || f.fix.length > 280)) return '"fix" must be text of at most 280 characters';
   if (f.evidence !== undefined && (!Array.isArray(f.evidence) || f.evidence.some((e) => !['trace', 'command', 'mutant', 'doc'].includes(e?.kind) || !nonEmpty(e.detail)))) {
     return 'evidence needs kind (trace, command, mutant or doc) and detail for each entry';
   }
@@ -126,7 +130,7 @@ function renderFinding(f, n, withSeverity) {
   const loc = f.file ? ` · \`${f.file}${f.line ? `:${f.line}` : ''}\`` : '';
   const lines = [`### ${n}. ${withSeverity ? `${f.severity}: ` : ''}${f.title}${loc}`, ''];
   lines.push(`${f.row} · ${f.category} · ${f.confidence} · found by ${lanesOf(f.lanes)}`, '');
-  for (const [label, value] of [['Failure scenario', f.failure_scenario], ['Harm', f.harm], ['Intent check', f.intent], ['Tried', f.tried]]) {
+  for (const [label, value] of [['Why', f.why], ['Failure scenario', f.failure_scenario], ['Harm', f.harm], ['Intent check', f.intent], ['Tried', f.tried]]) {
     if (nonEmpty(value)) lines.push(`**${label}:** ${value}`, '');
   }
   for (const e of f.evidence ?? []) lines.push(`- Evidence (${e.kind ?? 'note'}): ${e.detail}`);

@@ -107,7 +107,19 @@ for (let i = 0; i < lines.length; i += 1) {
 // diff is shown in the body instead; everything else sits in one collapsed section.
 // Labels follow Conventional Comments. Should-fix is a real problem the author is expected to fix,
 // not an optional suggestion, so it is an issue that doesn't hold the merge.
-const LABEL = { 'must-fix': 'issue (blocking)', 'should-fix': 'issue (non-blocking)' };
+const LABEL = { 'must-fix': '🔴 issue (blocking)', 'should-fix': '🟡 issue (non-blocking)' };
+// One posted finding: title, why and fix in the open, and the proof in a collapsed Evidence fold.
+function entry(f, label, withLocation) {
+  const where = withLocation && f.file ? ` · \`${f.file}${Number.isInteger(f.line) ? `:${f.line}` : ''}\`` : '';
+  const lines = [`**${label}:** ${f.title}${where}`, '', f.why];
+  if (f.fix) lines.push('', `**Fix:** ${f.fix}`);
+  const proof = [];
+  if (f.failure_scenario) proof.push(f.failure_scenario, '');
+  if (f.confidence !== 'confirmed' && f.tried) proof.push(`**Unsettled:** ${f.tried}`, '');
+  for (const e of f.evidence ?? []) proof.push(`- ${e.detail}`);
+  if (proof.length) lines.push('', `<details><summary>Evidence</summary>\n\n${proof.join('\n').trim()}\n</details>`);
+  return `${lines.join('\n')}\n`;
+}
 const comments = [];
 const bodyOnly = [];
 for (const f of checked.counted) {
@@ -116,25 +128,12 @@ for (const f of checked.counted) {
     bodyOnly.push(f);
     continue;
   }
-  const parts = [`<!-- pr-panel: ${f.id} -->`, `**${LABEL[f.severity]}:** ${f.title}`, ''];
-  if (f.failure_scenario) parts.push(f.failure_scenario, '');
-  if (f.fix) parts.push(`**Fix:** ${f.fix}`);
-  comments.push({ path: f.file, line: f.line, side: 'RIGHT', body: parts.join('\n').trim() });
+  comments.push({ path: f.file, line: f.line, side: 'RIGHT', body: `<!-- pr-panel: ${f.id} -->\n${entry(f, LABEL[f.severity], false).trim()}` });
 }
 
 // The posted review is lean: the PR author already knows what the PR does, and the full report, with
 // the verifier's working, rows and lanes, stays local. Findings use the inline comments' form.
 const short = (sha) => sha.slice(0, 10);
-const loc = (f) => (f.file ? ` · \`${f.file}${Number.isInteger(f.line) ? `:${f.line}` : ''}\`` : '');
-function compact(f, label) {
-  const lines = [`**${label}:** ${f.title}${loc(f)}`, ''];
-  if (f.failure_scenario) lines.push(f.failure_scenario, '');
-  if (f.confidence !== 'confirmed' && f.tried) lines.push(`**Unsettled:** ${f.tried}`, '');
-  for (const e of f.evidence ?? []) lines.push(`- ${e.detail}`);
-  if ((f.evidence ?? []).length) lines.push('');
-  if (f.fix) lines.push(`**Fix:** ${f.fix}`, '');
-  return lines.join('\n');
-}
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const confirmedOf = (sev) => checked.counted.filter((f) => f.confidence === 'confirmed' && f.severity === sev);
 const questions = checked.counted.filter((f) => f.confidence !== 'confirmed' && f.severity !== 'pre-existing');
@@ -155,19 +154,19 @@ if (more.length) counts.push(`${more.join(', ')} in the collapsed section below`
 
 const header = [
   '<!-- pr-panel -->',
-  `**pr-panel review: ${checked.verdict}**${counts.length ? ` · ${counts.join(' · ')}` : ''}`,
+  `${{ 'needs work': '🔴', 'ship with fixes': '🟡', ship: '🟢' }[checked.verdict] ?? ''} **pr-panel review: ${checked.verdict}**${counts.length ? ` · ${counts.join(' · ')}` : ''}`,
   '',
   `Reviewed at \`${short(target.head)}\`.${checked.incomplete ? ' Incomplete: code-review did not run.' : ''}`,
 ];
 for (const l of checked.skippedLanes ?? []) header.push(`Not run: ${l.lane}${l.note ? ` (${l.note.replace(/\s+/g, ' ')})` : ''}.`);
 
 const unattached = bodyOnly.length
-  ? `### Not on a changed line\n\n${bodyOnly.map((f) => compact(f, LABEL[f.severity])).join('\n')}`
+  ? `### Not on a changed line\n\n${bodyOnly.map((f) => entry(f, LABEL[f.severity], true)).join('\n')}`
   : '';
 const moreParts = [
-  ...questions.map((f) => compact(f, `question (possible ${f.severity})`)),
-  ...nits.map((f) => compact(f, 'nitpick')),
-  ...preExisting.map((f) => compact(f, 'note (pre-existing)')),
+  ...questions.map((f) => entry(f, `question (possible ${f.severity})`, true)),
+  ...nits.map((f) => entry(f, 'nitpick', true)),
+  ...preExisting.map((f) => entry(f, 'note (pre-existing)', true)),
 ];
 if ((checked.strengths ?? []).length) moreParts.push(`**Strengths**\n\n${checked.strengths.map((s) => `- ${s}`).join('\n')}\n`);
 // The collapsed section's label says what it holds, so nits and questions are visible unexpanded.

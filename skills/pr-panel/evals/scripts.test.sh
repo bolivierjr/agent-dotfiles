@@ -143,17 +143,20 @@ case_f() { # name, findings json, expected exit, grep pattern ('' for none), [la
 ev='[{"kind":"trace","detail":"a.cls:3"}]'
 case_f "top-level array -> exit 1" '[]' 1 ''
 case_f "misspelt key -> exit 1" '{"finding":[]}' 1 ''
-case_f "confirmed R1 (capitalised) -> needs work" '{"findings":[{"title":"x","row":"R1","category":"Security","confidence":"Confirmed","harm":"h","intent":"i","evidence":'"$ev"'}]}' 0 'Verdict: needs work'
-case_f "no evidence -> plausible" '{"findings":[{"title":"x","row":"R1","category":"correctness","confidence":"confirmed","harm":"h","intent":"i","tried":"t","evidence":[]}]}' 0 'ship with fixes'
-case_f "string evidence flagged" '{"findings":[{"title":"x","row":"R1","category":"correctness","confidence":"confirmed","harm":"h","intent":"i","evidence":["t"]}]}' 1 ''
-case_f "R4 without mutant -> plausible" '{"findings":[{"title":"x","row":"R4","category":"test","confidence":"confirmed","tried":"checked trace only","harm":"h","intent":"i","evidence":'"$ev"'}]}' 0 '1 question'
-case_f "demoted R4 needs tried" '{"findings":[{"title":"x","row":"R4","category":"test","confidence":"confirmed","harm":"h","intent":"i","evidence":'"$ev"'}]}' 1 'tried'
-case_f "untyped evidence" '{"findings":[{"title":"x","row":"R1","category":"correctness","confidence":"confirmed","harm":"h","intent":"i","evidence":[{"detail":"t"}]}]}' 1 'kind'
-case_f "unknown evidence" '{"findings":[{"title":"x","row":"R6","category":"docs","confidence":"confirmed","evidence":[{"kind":"guess","detail":"t"}]}]}' 1 'kind'
-case_f "wrong category flagged, verdict not ship" '{"findings":[{"title":"x","row":"R1","category":"cleanup","confidence":"confirmed","evidence":'"$ev"'}]}' 1 'ship with fixes'
-case_f "plausible R1 needs tried" '{"findings":[{"title":"x","row":"R1","category":"security","confidence":"plausible"}]}' 1 ''
-case_f "rejection needs reason" '{"findings":[],"rejected":[{"title":"y"}]}' 1 ''
-case_f "R6 correctness allowed" '{"findings":[{"title":"x","row":"R6","category":"correctness","confidence":"confirmed","evidence":'"$ev"'}]}' 0 '1 should-fix'
+case_f "confirmed R1 (capitalised) -> needs work" '{"findings":[{"title":"x","why":"w","row":"R1","category":"Security","confidence":"Confirmed","harm":"h","intent":"i","evidence":'"$ev"'}]}' 0 'Verdict: needs work'
+case_f "no evidence -> plausible" '{"findings":[{"title":"x","why":"w","row":"R1","category":"correctness","confidence":"confirmed","harm":"h","intent":"i","tried":"t","evidence":[]}]}' 0 'ship with fixes'
+case_f "string evidence flagged" '{"findings":[{"title":"x","why":"w","row":"R1","category":"correctness","confidence":"confirmed","harm":"h","intent":"i","evidence":["t"]}]}' 1 ''
+case_f "R4 without mutant -> plausible" '{"findings":[{"title":"x","why":"w","row":"R4","category":"test","confidence":"confirmed","tried":"checked trace only","harm":"h","intent":"i","evidence":'"$ev"'}]}' 0 '1 question'
+case_f "demoted R4 needs tried" '{"findings":[{"title":"x","why":"w","row":"R4","category":"test","confidence":"confirmed","harm":"h","intent":"i","evidence":'"$ev"'}]}' 1 'tried'
+case_f "untyped evidence" '{"findings":[{"title":"x","why":"w","row":"R1","category":"correctness","confidence":"confirmed","harm":"h","intent":"i","evidence":[{"detail":"t"}]}]}' 1 'kind'
+case_f "unknown evidence" '{"findings":[{"title":"x","why":"w","row":"R6","category":"docs","confidence":"confirmed","evidence":[{"kind":"guess","detail":"t"}]}]}' 1 'kind'
+case_f "wrong category flagged, verdict not ship" '{"findings":[{"title":"x","why":"w","row":"R1","category":"cleanup","confidence":"confirmed","evidence":'"$ev"'}]}' 1 'ship with fixes'
+case_f "plausible R1 needs tried" '{"findings":[{"title":"x","why":"w","row":"R1","category":"security","confidence":"plausible"}]}' 1 ''
+case_f "rejection needs reason" '{"findings":[],"rejected":[{"title":"y","why":"w"}]}' 1 ''
+case_f "missing why is sent back" '{"findings":[{"title":"x","row":"R7","category":"cleanup","confidence":"confirmed","evidence":'"$ev"'}]}' 1 ''
+case_f "why over 280 characters is sent back" '{"findings":[{"title":"x","why":"'"$(printf 'w%.0s' $(seq 281))"'","row":"R7","category":"cleanup","confidence":"confirmed","evidence":'"$ev"'}]}' 1 ''
+case_f "fix over 280 characters is sent back" '{"findings":[{"title":"x","why":"w","fix":"'"$(printf 'f%.0s' $(seq 281))"'","row":"R7","category":"cleanup","confidence":"confirmed","evidence":'"$ev"'}]}' 1 ''
+case_f "R6 correctness allowed" '{"findings":[{"title":"x","why":"w","row":"R6","category":"correctness","confidence":"confirmed","evidence":'"$ev"'}]}' 0 '1 should-fix'
 case_f "code-review skipped -> incomplete" '{"findings":[]}' 0 'incomplete' '[{"lane":"code-review","status":"Skipped"}]'
 run_f '{"findings":[]}'
 check "findings: newline in lane note kept in one row" 'grep -q "| code-review | Ran | a b |" "$F/report.md"'
@@ -176,7 +179,7 @@ no=[("del.txt",1),("plus.txt",40),("new.txt",2)]
 c=[{"id":f"Y{i}","title":"y","file":p,"line":l,"severity":"should-fix","confidence":"confirmed"} for i,(p,l) in enumerate(yes)]
 c+=[{"id":f"N{i}","title":"n","file":p,"line":l,"severity":"should-fix","confidence":"confirmed"} for i,(p,l) in enumerate(no)]
 for finding in c:
-    finding.update(row='R6',category='docs',evidence=[dict(kind='doc',detail='README:1')])
+    finding.update(row='R6',category='docs',why='why-text',evidence=[dict(kind='doc',detail='README:1')])
 json.dump({"findings":c},open(sys.argv[1]+'/findings.json','w'))
 EOF
 node "$SK/findings.mjs" "$P" >/dev/null
@@ -190,13 +193,13 @@ P2="$T/post2"; mkdir -p "$P2"; cp "$P/target.json" "$P/lanes.json" "$P2/"
 python3 - "$P2" <<'EOF2'
 import json,sys
 ev=[dict(kind='trace',detail='plus.txt:2')]
-f=[dict(id='MF',title='mustfix-title',file='plus.txt',line=2,row='R1',category='correctness',confidence='confirmed',harm='h',intent='i',evidence=ev),
-   dict(id='SF',title='shouldfix-title',file='plus.txt',line=5,row='R6',category='docs',confidence='confirmed',evidence=ev),
-   dict(id='SFOFF',title='offdiff-title',file='plus.txt',line=40,row='R5',category='test',confidence='confirmed',evidence=ev),
-   dict(id='NIT',title='nit-title',file='sp ace.txt',line=3,row='R7',category='cleanup',confidence='confirmed',evidence=ev),
-   dict(id='Q',title='question-title',file='café.txt',line=2,row='R1',category='security',confidence='plausible',tried='t'),
-   dict(id='PRE',title='pre-title',file='new.txt',line=6,row='R8',category='correctness',confidence='confirmed',evidence=ev)]
-json.dump({"findings":f,"rejected":[dict(title='rejected-title',lanes=['code-review'],reason='a.cls:1 shows it is intended')]},open(sys.argv[1]+'/findings.json','w'))
+f=[dict(id='MF',title='mustfix-title',why='why-text',file='plus.txt',line=2,row='R1',category='correctness',confidence='confirmed',harm='h',intent='i',evidence=ev),
+   dict(id='SF',title='shouldfix-title',why='why-text',file='plus.txt',line=5,row='R6',category='docs',confidence='confirmed',evidence=ev),
+   dict(id='SFOFF',title='offdiff-title',why='why-text',file='plus.txt',line=40,row='R5',category='test',confidence='confirmed',evidence=ev),
+   dict(id='NIT',title='nit-title',why='why-text',file='sp ace.txt',line=3,row='R7',category='cleanup',confidence='confirmed',evidence=ev),
+   dict(id='Q',title='question-title',why='why-text',file='café.txt',line=2,row='R1',category='security',confidence='plausible',tried='t'),
+   dict(id='PRE',title='pre-title',why='why-text',file='new.txt',line=6,row='R8',category='correctness',confidence='confirmed',evidence=ev)]
+json.dump({"findings":f,"rejected":[dict(title='rejected-title',why='why-text',lanes=['code-review'],reason='a.cls:1 shows it is intended')]},open(sys.argv[1]+'/findings.json','w'))
 EOF2
 node "$SK/findings.mjs" "$P2" >/dev/null 2>&1
 node "$SK/post.mjs" "$P2" > "$P2/out" 2>&1
@@ -207,7 +210,10 @@ ids=sorted(x['body'].split('pr-panel: ')[1].split(' ')[0] for x in c)
 by={x['body'].split('pr-panel: ')[1].split(' ')[0]:x['body'] for x in c}
 rest=b.index('<details><summary><b>1 question · 1 nitpick · 1 pre-existing</b></summary>')
 ok={'inline':ids==['MF','SF'],
-    'labels':'**issue (blocking):** mustfix-title' in by.get('MF','') and '**issue (non-blocking):** shouldfix-title' in by.get('SF',''),
+    'labels':'**🔴 issue (blocking):** mustfix-title' in by.get('MF','') and '**🟡 issue (non-blocking):** shouldfix-title' in by.get('SF',''),
+    'dot':b.splitlines()[1].startswith('🔴 **pr-panel review: needs work**'),
+    'inline-fold':all(v.index('why-text') < v.index('<details><summary>Evidence</summary>') and v.index('plus.txt:2', v.index('<details>')) for v in by.values()),
+    'body-fold':(lambda i: b.index('why-text', i) < b.index('<details><summary>Evidence</summary>', i) and 'plus.txt:2' not in b[i:b.index('<details><summary>Evidence</summary>', i)])(b.index('offdiff-title')),
     'offdiff':'### Not on a changed line' in b and b.index('offdiff-title')<rest,
     'collapsed':all(b.index(t)>rest for t in ['nit-title','question-title','pre-title']),
     'local-only':all(t not in b for t in ['rejected-title','| Lane |','R1 ','Intent check']),
@@ -216,7 +222,10 @@ sys.exit(0 if ok else 1)
 EOF2
 }
 check "post: only confirmed must-fix and should-fix go inline" 'layout inline'
-check "post: labels are issue (blocking) and issue (non-blocking)" 'layout labels'
+check "post: labels are 🔴 issue (blocking) and 🟡 issue (non-blocking)" 'layout labels'
+check "post: the verdict line starts with its colour dot" 'layout dot'
+check "post: inline comments show why, with evidence folded below it" 'layout inline-fold'
+check "post: body findings show why, with evidence only inside the fold" 'layout body-fold'
 check "post: a must-fix or should-fix off the diff is visible in the body" 'layout offdiff'
 check "post: nits, questions and pre-existing are collapsed under a label naming them" 'layout collapsed'
 check "post: rejected, lanes, rows and intent checks stay local" 'layout local-only'
@@ -230,7 +239,7 @@ leak_case() { # name, evidence detail, lane note, [lane status]
   python3 - "$P3" "$2" <<'EOF2'
 import json,sys
 ev=[dict(kind='mutant',detail=sys.argv[2])]
-f=[dict(id='MF',title='mustfix-title',file='plus.txt',line=40,row='R1',category='correctness',confidence='confirmed',harm='h',intent='i',evidence=ev)]
+f=[dict(id='MF',title='mustfix-title',why='why-text',file='plus.txt',line=40,row='R1',category='correctness',confidence='confirmed',harm='h',intent='i',evidence=ev)]
 json.dump({"findings":f},open(sys.argv[1]+'/findings.json','w'))
 EOF2
   rm -f "$P3/review-payload.json"

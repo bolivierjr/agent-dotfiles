@@ -118,18 +118,26 @@ severity from the row, so don't write one.
       "category": "correctness",
       "row": "R1",
       "confidence": "confirmed",
+      "why": "One or two plain sentences for the PR author: what goes wrong, for whom",
       "failure_scenario": "Concrete inputs and the wrong result",
       "harm": "Who is harmed and how",
       "intent": "What you searched and what it said",
       "tried": "For a plausible R1-R4: what you checked and what would settle it",
       "evidence": [{ "kind": "trace", "detail": "..." }],
-      "fix": "The smallest change that fixes it"
+      "fix": "The smallest change that fixes it, in a sentence or two"
     }
   ],
   "rejected": [{ "title": "...", "lanes": ["code-review"], "reason": "Why it isn't a defect, citing path:line or a doc" }],
   "strengths": ["At most three, each specific to this PR"]
 }
 ```
+
+A posted review shows each finding's title, `why` and `fix`, with the failure scenario, `tried`
+and evidence in a collapsed "Evidence" fold under it. So write `why` for the PR's author, not for
+another reviewer: one or two plain sentences, at most 280 characters, saying what goes wrong and for
+whom, with no row labels or reviewer working. Keep `fix` to one or two sentences, at most 280
+characters. `scripts/findings.mjs` sends back a finding with a missing or longer `why`, or a longer
+`fix`.
 
 Leave out `target`: the scripts read `target.json`. `evidence` is always an array of objects with
 `kind` (one of `trace`, `command`, `mutant`, `doc`) and nonempty `detail`. Everything you write
